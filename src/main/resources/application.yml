@@ -1,0 +1,43 @@
+# Every value that differs per environment comes from an env var. Secrets have NO default here (empty at most);
+# see .env.example for the full list. ConfigSecretsTest fails the build if anything key-like lands in this file.
+spring:
+  application:
+    name: ai-study-guide-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ai_study_guide}
+    username: ${DB_USERNAME:ai_study_guide}
+    password: ${DB_PASSWORD:}
+  flyway:
+    enabled: true
+  docker:
+    compose:
+      # bootRun starts compose.yaml (pgvector/pgvector:pg17) unless SPRING_DOCKER_COMPOSE_ENABLED=false
+      lifecycle-management: start-only
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:}
+      chat:
+        # OpenAiResponsesChatModel (Responses API) instead of Chat Completions
+        api: responses
+    model:
+      # Phase 1 only needs chat; embeddings (text-embedding-3-small) come in Phase 9
+      embedding: none
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+
+studyguide:
+  dev:
+    # Optional dev/CI user: the API key is hashed (SHA-256) at startup, never stored or logged in clear.
+    api-key: ${DEV_API_KEY:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

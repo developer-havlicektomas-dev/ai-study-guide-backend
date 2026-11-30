@@ -1,0 +1,39 @@
+# gitleaks config: the default rule set plus a few project-specific rules.
+# Used by `./gradlew secretScan` (part of `check`), scripts/install-hooks.sh (pre-commit) and .github/workflows/gitleaks.yml.
+title = "ai-study-guide-backend"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "openai-api-key-any"
+description = "OpenAI API key (sk-, sk-proj-, sk-svcacct-, sk-admin-)"
+regex = '''\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}'''
+keywords = ["sk-"]
+
+[[rules]]
+id = "revenuecat-secret-key"
+description = "RevenueCat secret API key"
+regex = '''\bsk_[A-Za-z0-9]{24,}'''
+keywords = ["sk_"]
+
+[[rules]]
+id = "firebase-service-account"
+description = "Google service account private key JSON"
+regex = '''"private_key"\s*:\s*"-----BEGIN'''
+keywords = ["private_key"]
+
+[allowlist]
+description = "build output, local tooling and git-ignored env files (those can't be committed; the pre-commit hook scans staged files)"
+paths = [
+  '''(^|/)build/''',
+  '''(^|/)\.gradle/''',
+  '''(^|/)\.kotlin/''',
+  '''(^|/)\.idea/''',
+  '''(^|/)\.git/''',
+  '''(^|/)\.env$''',
+  '''(^|/)\.env\.(?:local|dev|test|prod)[^/]*$''',
+]
+regexes = [
+  '''sk-dummy''',
+]

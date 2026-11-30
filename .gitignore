@@ -1,0 +1,24 @@
+# --- secrets: never commit (repo is public, GitHub push protection is on) ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.jks
+secrets/
+application-local.yml
+service-account*.json
+google-services.json
+GoogleService-Info.plist
+
+# --- build / IDE ---
+.gradle/
+build/
+.kotlin/
+out/
+.idea/
+*.iml
+.vscode/
+*.log
+.DS_Store

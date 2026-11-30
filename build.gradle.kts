@@ -1,0 +1,94 @@
+plugins {
+	kotlin("jvm") version "2.3.21"
+	kotlin("plugin.spring") version "2.3.21"
+	id("org.springframework.boot") version "4.1.2"
+	id("io.spring.dependency-management") version "1.1.7"
+}
+
+group = "dev.havlicek"
+version = "0.0.1-SNAPSHOT"
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+extra["springAiVersion"] = "2.1.0"
+
+dependencies {
+	implementation("org.springframework.boot:spring-boot-starter-webmvc")
+	implementation("org.springframework.boot:spring-boot-starter-validation")
+	implementation("org.springframework.boot:spring-boot-starter-security")
+	implementation("org.springframework.boot:spring-boot-starter-actuator")
+	implementation("org.springframework.boot:spring-boot-starter-jdbc")
+	implementation("org.springframework.boot:spring-boot-starter-flyway")
+	implementation("org.flywaydb:flyway-database-postgresql")
+	implementation("org.jetbrains.kotlin:kotlin-reflect")
+	implementation("tools.jackson.module:jackson-module-kotlin")
+	// OpenAI via Spring AI 2.1 (built on the official openai-java SDK); spring.ai.openai.chat.api=responses
+	implementation("org.springframework.ai:spring-ai-starter-model-openai")
+	runtimeOnly("org.postgresql:postgresql")
+	// starts compose.yaml (pgvector/pgvector:pg17) on bootRun; disable with SPRING_DOCKER_COMPOSE_ENABLED=false
+	developmentOnly("org.springframework.boot:spring-boot-docker-compose")
+	testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+	testImplementation("org.springframework.boot:spring-boot-starter-security-test")
+	testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+dependencyManagement {
+	imports {
+		mavenBom("org.springframework.ai:spring-ai-bom:${property("springAiVersion")}")
+	}
+}
+
+kotlin {
+	compilerOptions {
+		freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+	}
+}
+
+// Tests talk to a real Postgres (local DB ai_study_guide_test, CI: pgvector/pgvector:pg17 service container).
+// Live tests (JUnit tag "live") call OpenAI and cost money: never part of `build`/`test`, only `liveTest`.
+tasks.test {
+	useJUnitPlatform { excludeTags("live") }
+}
+
+val liveTest by tasks.registering(Test::class) {
+	group = "verification"
+	description = "Runs @Tag(\"live\") tests against OpenAI (needs OPENAI_API_KEY; costs a few cents)"
+	testClassesDirs = sourceSets.test.get().output.classesDirs
+	classpath = sourceSets.test.get().runtimeClasspath
+	useJUnitPlatform { includeTags("live") }
+	outputs.upToDateWhen { false }
+	testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
+	val hasKey = providers.environmentVariable("OPENAI_API_KEY").map { it.isNotBlank() }.orElse(false)
+	val skip = providers.gradleProperty("skipLive").isPresent
+	onlyIf("OPENAI_API_KEY is set and -PskipLive is absent") { hasKey.get() && !skip }
+}
+
+// Secret scan: gitleaks over the working tree, wired into `check` (and so `build`). Skipped with a warning when
+// gitleaks isn't installed, so a fresh clone still builds; CI runs gitleaks in its own workflow (gitleaks.yml).
+val secretScan by tasks.registering(Exec::class) {
+	group = "verification"
+	description = "Scans the working tree for secrets with gitleaks (skipped if gitleaks is not installed)"
+	val gitleaks = providers.environmentVariable("PATH").map { path ->
+		path.split(File.pathSeparator).map { File(it, "gitleaks") }.firstOrNull { it.canExecute() }?.absolutePath ?: ""
+	}
+	val root = layout.projectDirectory.asFile
+	onlyIf("gitleaks is installed") {
+		gitleaks.get().isNotEmpty().also { found ->
+			if (!found) logger.warn("WARNING: gitleaks not found on PATH, secretScan skipped (install: https://github.com/gitleaks/gitleaks#installing)")
+		}
+	}
+	workingDir = root
+	executable = "gitleaks"
+	args("dir", ".", "--config", ".gitleaks.toml", "--redact", "--no-banner", "--exit-code", "1")
+}
+
+tasks.check { dependsOn(secretScan) }

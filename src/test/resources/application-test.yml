@@ -1,0 +1,6 @@
+# Tests use a real Postgres: locally the database ai_study_guide_test, in CI the pgvector/pgvector:pg17 service.
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/ai_study_guide_test}
+    username: ${DB_USERNAME:ai_study_guide}
+    password: ${DB_PASSWORD:}
