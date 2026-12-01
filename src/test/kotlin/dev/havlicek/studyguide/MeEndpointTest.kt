@@ -13,6 +13,7 @@ import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.post
 import java.util.UUID
 
 @SpringBootTest(properties = ["spring.ai.openai.api-key=test-placeholder"])
@@ -86,6 +87,14 @@ class MeEndpointTest(
     @Test
     fun `unknown routes need auth and then get a ProblemDetail 404`() {
         mvc.get("/api/v1/nope") { header(API_KEY_HEADER, key) }.andExpect {
+            status { isNotFound() }
+            jsonPath("$.code") { value("NOT_FOUND") }
+        }
+    }
+
+    @Test
+    fun `dev llm ping is not registered unless enabled`() {
+        mvc.post("/api/v1/dev/llm/ping") { header(API_KEY_HEADER, key) }.andExpect {
             status { isNotFound() }
             jsonPath("$.code") { value("NOT_FOUND") }
         }

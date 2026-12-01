@@ -1,5 +1,11 @@
 package dev.havlicek.studyguide
 
+import com.openai.client.OpenAIClient
+import dev.havlicek.studyguide.llm.LlmDefaults
+import dev.havlicek.studyguide.llm.LlmProperties
+import dev.havlicek.studyguide.llm.ModelProfiles
+import dev.havlicek.studyguide.llm.LlmJob
+import dev.havlicek.studyguide.llm.Plan
 import org.junit.jupiter.api.Test
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel
@@ -7,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.ActiveProfiles
+import java.math.BigDecimal
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
@@ -14,7 +21,10 @@ import kotlin.test.assertIs
 @ActiveProfiles("test")
 class StudyGuideApplicationTests(
     @Autowired private val chatModel: ChatModel,
+    @Autowired private val openAiClient: OpenAIClient,
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val llm: LlmProperties,
+    @Autowired private val profiles: ModelProfiles,
 ) {
     @Test
     fun `context loads with the Responses API chat model`() {
@@ -23,9 +33,30 @@ class StudyGuideApplicationTests(
 
     @Test
     fun `flyway created the phase 1 tables and pgvector is available`() {
-        val tables = jdbc.sql("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key') ORDER BY 1")
+        val tables = jdbc.sql("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage') ORDER BY 1")
             .query(String::class.java).list()
-        assertEquals(listOf("api_key", "app_user"), tables)
+        assertEquals(listOf("api_key", "app_user", "llm_usage"), tables)
         assertEquals(1, jdbc.sql("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").query(Int::class.java).single())
+    }
+
+    @Test
+    fun `yaml binds prices, caps and the routing table`() {
+        assertIs<OpenAIClient>(openAiClient)
+        assertEquals(0, BigDecimal("1.00").compareTo(llm.prices.getValue(LlmDefaults.TERRA).inputPerMillion))
+        assertEquals(0, BigDecimal("0.05").compareTo(llm.prices.getValue(LlmDefaults.TERRA).cachedInputPerMillion))
+        assertEquals(0, BigDecimal("5.00").compareTo(llm.prices.getValue(LlmDefaults.TERRA).outputPerMillion))
+        assertEquals(0, BigDecimal("0.10").compareTo(llm.prices.getValue(LlmDefaults.LUNA).inputPerMillion))
+        assertEquals(0, BigDecimal("0.02").compareTo(llm.prices.getValue(LlmDefaults.EMBEDDING).inputPerMillion))
+        assertEquals(0, BigDecimal.ONE.compareTo(llm.longContextPriceFactor))
+        assertEquals(272_000L, llm.longContextInputLimit)
+        assertEquals(0, BigDecimal("0.30").compareTo(llm.caps.freeMonthlyUsd))
+        assertEquals(0, BigDecimal("5").compareTo(llm.caps.proMonthlyUsd))
+        assertEquals(0, BigDecimal("10").compareTo(llm.caps.devBudgetUsd))
+        assertEquals(0, BigDecimal("8").compareTo(llm.caps.devRefuseAtUsd))
+        assertEquals(LlmDefaults.LUNA, profiles.resolve(LlmJob.GRADE, Plan.FREE).model)
+        assertEquals("none", profiles.resolve(LlmJob.GRADE, Plan.FREE).effort)
+        assertEquals(LlmDefaults.TERRA, profiles.resolve(LlmJob.ASK, Plan.PRO).model)
+        assertEquals("low", profiles.resolve(LlmJob.ASK, Plan.PRO).effort)
+        assertEquals(LlmDefaults.EMBEDDING, profiles.resolve(LlmJob.EMBED, Plan.PRO).model)
     }
 }
