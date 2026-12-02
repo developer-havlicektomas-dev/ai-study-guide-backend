@@ -32,10 +32,15 @@ class StudyGuideApplicationTests(
     }
 
     @Test
-    fun `flyway created the phase 1 tables and pgvector is available`() {
-        val tables = jdbc.sql("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage') ORDER BY 1")
-            .query(String::class.java).list()
-        assertEquals(listOf("api_key", "app_user", "llm_usage"), tables)
+    fun `flyway created the tables and pgvector is available`() {
+        val tables = jdbc.sql(
+            """
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage', 'job', 'job_event')
+            ORDER BY 1
+            """.trimIndent()
+        ).query(String::class.java).list()
+        assertEquals(listOf("api_key", "app_user", "job", "job_event", "llm_usage"), tables)
         assertEquals(1, jdbc.sql("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").query(Int::class.java).single())
     }
 
