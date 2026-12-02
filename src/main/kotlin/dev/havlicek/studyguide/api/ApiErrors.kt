@@ -26,7 +26,8 @@ import java.util.concurrent.TimeoutException
 /**
  * Every error the API returns: a stable machine-readable `code` (RFC 9457 ProblemDetail extension member) plus the
  * HTTP status. Clients switch on `code`, never on `detail` (human text, may change and will be localized en/cs).
- * Ported from the learning project (F10); codes for later phases (plan limits, quotas, budgets) are added with them.
+ * Ported from the learning project (F10). Budget codes (Phase 2) are distinct so clients can tell a kill
+ * switch from a daily cap, a monthly cap and the dev/eval budget.
  */
 enum class ErrorCode(val status: HttpStatus, val title: String) {
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Request validation failed"),
@@ -37,6 +38,10 @@ enum class ErrorCode(val status: HttpStatus, val title: String) {
     CONFLICT(HttpStatus.CONFLICT, "Conflict"),
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "Request body too large"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Too many requests"),
+    LLM_DISABLED(HttpStatus.SERVICE_UNAVAILABLE, "LLM features are switched off"),
+    GLOBAL_DAILY_CAP_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Daily LLM spend cap reached"),
+    MONTHLY_CAP_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Monthly LLM budget used up"),
+    DEV_BUDGET_REACHED(HttpStatus.SERVICE_UNAVAILABLE, "Dev and eval LLM budget reached"),
     LLM_RATE_LIMITED(HttpStatus.SERVICE_UNAVAILABLE, "The AI provider is rate limiting us"),
     LLM_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The AI provider is unavailable"),
     LLM_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "The AI provider did not answer in time"),

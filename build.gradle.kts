@@ -14,6 +14,11 @@ java {
 	}
 }
 
+// DevSpend is a second main (the devSpend task). The application entry stays the Boot one.
+springBoot {
+	mainClass.set("dev.havlicek.studyguide.StudyGuideApplicationKt")
+}
+
 repositories {
 	mavenCentral()
 }
@@ -92,3 +97,12 @@ val secretScan by tasks.registering(Exec::class) {
 }
 
 tasks.check { dependsOn(secretScan) }
+
+// Prints DEV+EVAL spend vs the budget. Needs DB_URL / DB_USERNAME / DB_PASSWORD; ceilings default to $10 / refuse at $8.
+val devSpend by tasks.registering(JavaExec::class) {
+	group = "application"
+	description = "Prints total DEV+EVAL LLM spend versus the budget (DB_URL, DB_USERNAME, DB_PASSWORD)"
+	classpath = sourceSets.main.get().runtimeClasspath
+	mainClass.set("dev.havlicek.studyguide.usage.DevSpend")
+	dependsOn(tasks.classes)
+}
