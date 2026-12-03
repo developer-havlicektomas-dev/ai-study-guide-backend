@@ -4,9 +4,19 @@ Kotlin / Spring Boot 4.1.2 / JDK 21 / Spring AI 2.1.0 (OpenAI **Responses API**,
 Postgres 17 + pgvector / Flyway. Modular monolith under `dev.havlicek.studyguide` (`api`, `auth`, `intake`,
 `ingestion`, `study`, `grading`, `retrieval`, `jobs`, `llm`, `billing`, `usage`, `privacy`).
 
-**Phase 1** (this commit): skeleton, RFC 9457 ProblemDetail errors, hashed API keys, `GET /actuator/health`,
+**Phase 1**: skeleton, RFC 9457 ProblemDetail errors, hashed API keys, `GET /actuator/health`,
 `GET /api/v1/me`, secret hygiene (gitleaks + config test), CI, and a live LLM smoke test on `gpt-6.1-terra` and
 `gpt-6-luna`.
+
+**Phase 2**: one LLM gateway. Every chat, structured and streaming call picks a model from the job × plan table,
+checks the kill switch and the spend caps, and writes one `llm_usage` row (including failures, as zeros).
+
+**Phase 3**: background jobs. Workers claim with `SELECT … FOR UPDATE SKIP LOCKED`, retry with jittered backoff,
+cancel cooperatively, run `onFinally` once at a terminal state, and stream progress over SSE.
+
+**Phase 4**: ephemeral uploads. JPEG, PNG and PDF are sniffed from magic bytes, streamed into a private temp dir
+with the plan's size limit applied mid-copy, and deleted when the `EXTRACT_DOCUMENT` job finishes. Only the
+extracted text, sha256, size and mime are stored. Images wait for OCR (Phase 5).
 
 ## ⚠️ Never commit secrets
 
@@ -56,7 +66,11 @@ curl -s -H "X-API-Key: $DEV_API_KEY" localhost:8080/api/v1/me   # 200, the dev u
 ```bash
 ./gradlew build      # unit + integration tests against Postgres DB ai_study_guide_test, secretScan; no OpenAI calls
 ./gradlew liveTest   # @Tag("live") tests against OpenAI; runs only if OPENAI_API_KEY is set (costs < $0.01)
+./gradlew devSpend   # prints DEV+EVAL spend vs the $10 budget (refuse at $8); needs DB_URL, DB_USERNAME, DB_PASSWORD
 ```
+
+`live` and `eval` tests abort before calling OpenAI when the dev/eval budget guard says stop (DEV+EVAL spend has
+reached `LLM_DEV_REFUSE_AT_USD`).
 
 Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (default
 `jdbc:postgresql://localhost:5432/ai_study_guide_test`), `DB_USERNAME`, `DB_PASSWORD`. CI uses a
@@ -72,15 +86,212 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `TEST_DB_URL` | tests | default `jdbc:postgresql://localhost:5432/ai_study_guide_test` |
 | `OPENAI_API_KEY` | LLM calls, `liveTest` | **secret**, no default |
 | `DEV_API_KEY` | optional dev/CI user | **secret**, ≥ 32 chars; only its SHA-256 is stored |
+| `LLM_ENABLED` | kill switch | default `true`; `false` → 503 `LLM_DISABLED` |
+| `LLM_ENVIRONMENT` | ledger `environment` | `DEV` (default), `EVAL` or `PROD`. DEV and EVAL share the dev budget |
+| `LLM_SAFETY_IDENTIFIER_SALT` | Responses `safety_identifier` | optional; SHA-256 of `salt + userId` |
+| `LLM_GLOBAL_DAILY_USD` | all users, UTC day | default `5` |
+| `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.30` |
+| `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `5` |
+| `LLM_DEV_BUDGET_USD` | `devSpend` ceiling | default `10` |
+| `LLM_DEV_REFUSE_AT_USD` | dev/eval guard | default `8` (refuse when DEV+EVAL spend reaches this) |
+| `LLM_LONG_CONTEXT_PRICE_FACTOR` | prompts over 272,000 input tokens | default `1.0` — verify on the OpenAI pricing page |
+| `DEV_LLM_PING_ENABLED` | `POST /api/v1/dev/llm/ping` | default `false` |
+| `DEV_PLAN_OVERRIDE_ENABLED` | `X-Plan: PRO` | default `false`; everyone is FREE until Phase 11 |
+| `DEV_DUMMY_JOBS_ENABLED` | `POST /api/v1/dev/jobs/dummy` | default `false`. The dummy handler makes no LLM calls |
+| `JOBS_WORKER_COUNT` | job runner | default `2`. `0` claims nothing |
+| `JOBS_POLL_INTERVAL` | claim loop | default `500ms` |
+| `JOBS_LOCK_TIMEOUT` | stuck RUNNING rows | default `10m`. Re-queued, or FAILED when attempts are used up |
+| `JOBS_RETRY_BASE`, `JOBS_RETRY_CAP` | retry backoff | default `1s` / `60s`. Equal jitter, see below |
+| `JOBS_HEARTBEAT_INTERVAL` | SSE comment | default `15s` |
+| `JOBS_EVENT_POLL_INTERVAL` | SSE poll of `job_event` | default `250ms` |
+| `JOBS_MAX_ATTEMPTS` | new jobs | default `3` |
+| `JOBS_SHUTDOWN_WAIT` | runner stop | default `20s`. In-flight work is re-queued and the attempt is given back |
+| `UPLOAD_TEMP_DIR` | upload originals | optional. Default `${java.io.tmpdir}/ai-study-guide-uploads`. Leave unset rather than empty |
+| `UPLOAD_SWEEP_AGE` | leftover originals | default `15m`. Startup runs the same sweep |
+| `UPLOAD_SWEEP_INTERVAL` | sweeper | default `1m` |
+| `UPLOAD_IMAGE_LONG_EDGE` | image normalize | default `1600` px |
+| `UPLOAD_TEXT_PAGE_CHARS` | pasted text pages | default `3000` |
+| `UPLOAD_FREE_MAX_BYTES` | FREE plan | default `10485760` (10 MB) per file |
+| `UPLOAD_FREE_MAX_FILES` | FREE plan | default `5` per request |
+| `UPLOAD_FREE_MAX_PAGES` | FREE plan | default `20` per document |
+| `UPLOAD_PRO_MAX_BYTES` | PRO plan | default `26214400` (25 MB) per file |
+| `UPLOAD_PRO_MAX_FILES` | PRO plan | default `20` per request |
+| `UPLOAD_PRO_MAX_PAGES` | PRO plan | default `100` per document |
+| `MULTIPART_MAX_FILE_SIZE` | servlet ceiling | default `32MB`. Above the plan limit; the plan limit is enforced while streaming |
+| `MULTIPART_MAX_REQUEST_SIZE` | servlet ceiling | default `600MB`. Also Tomcat's max POST and swallow size |
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
 | `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
 
-## API (Phase 1)
+## LLM gateway (Phase 2)
+
+`LlmGateway` is the only entry point for chat, structured and streaming calls. Before each call it checks, in order:
+kill switch (`LLM_ENABLED=false` → 503 `LLM_DISABLED`) → global UTC-day cap (429 `GLOBAL_DAILY_CAP_REACHED`) →
+the caller's UTC-month cap (429 `MONTHLY_CAP_REACHED`) → dev/eval budget on DEV and EVAL processes
+(503 `DEV_BUDGET_REACHED` when all-time DEV+EVAL spend reaches the refuse-at amount). A provider timeout is
+504 `LLM_TIMEOUT`; upstream 5xx, rate limits and connection failures are 503 (`LLM_UNAVAILABLE` or
+`LLM_RATE_LIMITED`). Prompts and note text are never logged or copied into errors.
+
+Spring AI's Responses model always sends `store: false` (the option is not configurable). Every Responses call also
+sends `safetyIdentifier` = SHA-256 hex of `LLM_SAFETY_IDENTIFIER_SALT + userId`.
+
+### Profiles (`studyguide.llm.profiles.<JOB>.<PLAN>`)
+
+| Job | Effort | Max output tokens | Timeout | FREE model | PRO model |
+|---|---|---|---|---|---|
+| OCR | none | 4096 | 120s | gpt-6-luna | gpt-6.1-terra |
+| GENERATE | low | 8192 | 180s | gpt-6-luna | gpt-6.1-terra |
+| GRADE | none | 2048 | 60s | gpt-6-luna | gpt-6.1-terra |
+| ASK | low | 2048 | 90s | gpt-6-luna | gpt-6.1-terra |
+| EMBED | — | — | 30s | text-embedding-3-small | text-embedding-3-small |
+
+Override any single field in config. Embeddings are priced and routed here; the embedding model stays off until Phase 9.
+
+### Prices (USD per 1M tokens)
+
+| Model | Input | Cached input | Output |
+|---|---|---|---|
+| gpt-6.1-terra | 1.00 | 0.05 | 5.00 |
+| gpt-6-luna | 0.10 | 0.01 | 0.50 |
+| text-embedding-3-small | 0.02 | 0 | 0 |
+
+`cost = ((input − cached) × input + cached × cached + output × output) / 1_000_000`. Reasoning tokens are already
+part of output and are stored beside it, not added again. Prompts **above 272,000 input tokens** are multiplied by
+`studyguide.llm.long-context-price-factor` (default `1.0`; verify on the OpenAI pricing page). The threshold is
+`studyguide.llm.long-context-input-limit` (default 272000). Stored as
+`numeric(12,6)`.
+
+### Caps
+
+| Key | Default | Refusal |
+|---|---|---|
+| `studyguide.llm.enabled` | true | 503 `LLM_DISABLED` |
+| `studyguide.llm.caps.global-daily-usd` | 5 | 429 `GLOBAL_DAILY_CAP_REACHED` |
+| `studyguide.llm.caps.free-monthly-usd` | 0.30 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.llm.caps.pro-monthly-usd` | 5 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.llm.caps.dev-budget-usd` | 10 | reported by `devSpend` |
+| `studyguide.llm.caps.dev-refuse-at-usd` | 8 | 503 `DEV_BUDGET_REACHED` |
+
+```bash
+# with DEV_LLM_PING_ENABLED=true
+curl -s -X POST -H "X-API-Key: $DEV_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"job":"GRADE"}' localhost:8080/api/v1/dev/llm/ping
+curl -s -H "X-API-Key: $DEV_API_KEY" localhost:8080/api/v1/usage
+./gradlew devSpend
+```
+
+## Jobs (Phase 3)
+
+Long work runs on a worker, not on the request thread. `POST /api/v1/dev/jobs/dummy` (only when
+`DEV_DUMMY_JOBS_ENABLED=true`) enqueues a fake job that reports `step 1/N` … `step N/N` and does not call a model.
+The same `Idempotency-Key` for the same user returns the original job instead of starting another one.
+
+Progress is stored twice: the latest numbers on `job`, and every change as a `job_event` row (`seq` 1, 2, 3, …).
+`GET /jobs/{id}/events` is `text/event-stream`. It polls `job_event` (no `LISTEN/NOTIFY`), sends `id: <seq>` so
+`Last-Event-ID` resumes after a disconnect, writes a `: heartbeat` comment every `JOBS_HEARTBEAT_INTERVAL`, and
+closes after `succeeded`, `failed` or `cancelled`.
+
+Workers claim with `UPDATE job SET status = 'RUNNING' … WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1)`,
+then run the handler **outside** that transaction. A failed attempt waits
+`min(cap, base * 2^(attempt-1)) * (0.5 + 0.5 * random)` and is tried again until `max_attempts`. A queued cancel
+flips the row to `CANCELLED` immediately. A running cancel sets `cancel_requested_at`; the handler's next
+`progress` or `isCancelled` throws and the job ends as `CANCELLED`. `onFinally` hooks run once per terminal job
+(`finally_ran_at`). A lock older than `JOBS_LOCK_TIMEOUT` is re-queued, or marked `FAILED` when no attempts remain.
+`progress` refreshes `locked_at`, so a live handler is not treated as stuck.
+
+```bash
+# DEV_DUMMY_JOBS_ENABLED=true
+JOB=$(curl -s -X POST -H "X-API-Key: $DEV_API_KEY" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: dummy-demo-1' \
+  -d '{"steps":5,"stepMillis":400}' \
+  localhost:8080/api/v1/dev/jobs/dummy)
+# HTTP 202 {"jobId":"..."}
+JOB_ID=$(printf '%s' "$JOB" | sed -n 's/.*"jobId":"\([^"]*\)".*/\1/p')
+
+curl -s -H "X-API-Key: $DEV_API_KEY" "localhost:8080/api/v1/jobs/$JOB_ID"
+
+# -N flushes each event. Replay is ordered; the stream ends on the terminal event.
+curl -N -H "X-API-Key: $DEV_API_KEY" -H 'Accept: text/event-stream' \
+  "localhost:8080/api/v1/jobs/$JOB_ID/events"
+
+curl -s -X POST -H "X-API-Key: $DEV_API_KEY" "localhost:8080/api/v1/jobs/$JOB_ID/cancel"
+```
+
+Start the events `curl` in another terminal before the dummy finishes if you want to watch it move. A client that
+connects afterwards still receives the full log, then the stream closes. Repeating the POST with the same
+`Idempotency-Key` returns the same `jobId`. Another user's id is a 404. Cancelling a finished job is a 409.
+
+## Uploads (Phase 4)
+
+`POST /api/v1/documents` accepts one or more parts named `file` (JPEG, PNG or PDF). The type is sniffed from the
+first bytes (`FFD8FF`, `89504E47`, `%PDF-`), not from the `Content-Type` header or the file name. A mismatch or an
+unknown type is 415 `UNSUPPORTED_MEDIA`. Each file is copied into `{UPLOAD_TEMP_DIR}/{documentId}/original` (directory
+`0700`, file `0600`) and the copy stops as soon as the plan's byte limit is crossed: 413 `PAYLOAD_TOO_LARGE` and the
+partial file is deleted. Too many files or pages is 422 (`TOO_MANY_FILES`, `TOO_MANY_PAGES`).
+
+| Plan | Bytes / file | Files / request | Pages / document |
+|---|---|---|---|
+| FREE | 10 MB | 5 | 20 |
+| PRO | 25 MB | 20 | 100 |
+
+Everyone is FREE until Phase 11. With `DEV_PLAN_OVERRIDE_ENABLED=true`, `X-Plan: PRO` selects the PRO row.
+`spring.servlet.multipart` (32 MB / 600 MB) is only a process-wide ceiling above those limits.
+
+The response is **202** and a JSON **array** of `{documentId, jobId}`, one entry per file. Each file is its own
+document and `EXTRACT_DOCUMENT` job. `POST /api/v1/documents/text` takes `{title?, text}` and returns **202** with a
+single `{documentId, jobId}`.
+
+The job writes `document_page` rows and then `onFinally` deletes the temp file and sets `originalDeletedAt`:
+
+- PDF with a text layer: Apache PDFBox, one row per page, `extraction: TEXT_LAYER`. No model call. A page with no
+  text is stored empty and `unreadable.code` is `NO_TEXT_LAYER` (OCR is Phase 5); the document is still `READY`.
+- Pasted text: split on form feed, then on paragraph boundaries near `UPLOAD_TEXT_PAGE_CHARS` (default 3000).
+  `extraction: PASTED`.
+- Images: EXIF orientation is applied, the long edge is scaled to about 1600 px, and the file is re-encoded without
+  EXIF. Phase 4 does not OCR. The handler marks the document `FAILED` with `error.code` `OCR_NOT_AVAILABLE` and the
+  job fails once (no retry). Phase 5 replaces that hook. The temp file is still deleted.
+
+sha256 and `sizeBytes` are the original upload, before image re-encoding. Logs record ids, sizes and page counts
+only. A sweeper deletes temp directories older than 15 minutes, including once at startup so a crash cannot leave
+an original behind. `GET` and `DELETE` of another user's document are 404. `DELETE` soft-deletes the document and
+removes its page rows.
+
+```bash
+# $API_KEY is any X-API-Key for this server (locally, the DEV_API_KEY).
+curl -s -X POST -H "X-API-Key: $API_KEY" \
+  -F "file=@notes.pdf;type=application/pdf" \
+  localhost:8080/api/v1/documents
+# 202 [{"documentId":"...","jobId":"..."}]
+
+curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"title":"Notes","text":"Page one\u000cPage two"}' \
+  localhost:8080/api/v1/documents/text
+# 202 {"documentId":"...","jobId":"..."}
+
+curl -s -H "X-API-Key: $API_KEY" localhost:8080/api/v1/documents
+curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/documents/$DOCUMENT_ID"
+curl -s -X DELETE -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/documents/$DOCUMENT_ID"   # 204
+```
+
+Poll `GET /api/v1/jobs/{jobId}` until `SUCCEEDED` (or watch `/events`). A digital PDF is then `READY` with
+`pages[].text`. The per-job directory under the temp dir is gone.
+
+## API (Phase 1, 2, 3 and 4)
 
 | Method & path | Auth | |
 |---|---|---|
 | `GET /actuator/health` | public | `{"status":"UP"}` |
 | `GET /api/v1/me` | `X-API-Key` | profile of the key's user |
+| `GET /api/v1/usage` | `X-API-Key` | UTC month-to-date and today: calls, tokens, cost, plus plan and monthly cap |
+| `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway |
+| `POST /api/v1/dev/jobs/dummy` | `X-API-Key` | only when `DEV_DUMMY_JOBS_ENABLED=true`. 202 `{"jobId"}`. Optional `Idempotency-Key`. Body `{steps, stepMillis, failTimes?}` |
+| `GET /api/v1/jobs/{id}` | `X-API-Key` | status, progress, message, result, error, attempts. Another user's job is 404 |
+| `GET /api/v1/jobs/{id}/events` | `X-API-Key` | `text/event-stream`. `Last-Event-ID` resumes. Ends on succeeded / failed / cancelled |
+| `POST /api/v1/jobs/{id}/cancel` | `X-API-Key` | queued → cancelled now; running → cooperative cancel. 409 if already terminal |
+| `POST /api/v1/documents` | `X-API-Key` | multipart, one or more `file` parts. 202 `[{documentId, jobId}]` |
+| `POST /api/v1/documents/text` | `X-API-Key` | JSON `{title?, text}`. 202 `{documentId, jobId}` |
+| `GET /api/v1/documents` | `X-API-Key` | own documents only, no page text |
+| `GET /api/v1/documents/{id}` | `X-API-Key` | status, sha256, size, mime, and page texts. Another user is 404 |
+| `DELETE /api/v1/documents/{id}` | `X-API-Key` | 204. Soft-deletes the document and deletes its pages. Another user is 404 |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 
