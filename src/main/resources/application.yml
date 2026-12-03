@@ -7,6 +7,12 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/ai_study_guide}
     username: ${DB_USERNAME:ai_study_guide}
     password: ${DB_PASSWORD:}
+  servlet:
+    multipart:
+      # Process-wide ceiling, above the largest plan (PRO is 25 MB per file). The plan limit is applied
+      # while the bytes are copied into the private temp dir; this only stops a runaway body.
+      max-file-size: ${MULTIPART_MAX_FILE_SIZE:32MB}
+      max-request-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
   flyway:
     enabled: true
   docker:
@@ -49,6 +55,21 @@ studyguide:
     event-poll-interval: ${JOBS_EVENT_POLL_INTERVAL:250ms}
     max-attempts: ${JOBS_MAX_ATTEMPTS:3}
     shutdown-wait: ${JOBS_SHUTDOWN_WAIT:20s}
+  uploads:
+    # Private directory. Originals live here only until the extract job finishes or the sweeper deletes them.
+    temp-dir: ${UPLOAD_TEMP_DIR:${java.io.tmpdir}/ai-study-guide-uploads}
+    sweep-age: ${UPLOAD_SWEEP_AGE:15m}
+    sweep-interval: ${UPLOAD_SWEEP_INTERVAL:1m}
+    image-long-edge: ${UPLOAD_IMAGE_LONG_EDGE:1600}
+    text-page-chars: ${UPLOAD_TEXT_PAGE_CHARS:3000}
+    free:
+      max-bytes-per-file: ${UPLOAD_FREE_MAX_BYTES:10485760}
+      max-files: ${UPLOAD_FREE_MAX_FILES:5}
+      max-pages: ${UPLOAD_FREE_MAX_PAGES:20}
+    pro:
+      max-bytes-per-file: ${UPLOAD_PRO_MAX_BYTES:26214400}
+      max-files: ${UPLOAD_PRO_MAX_FILES:20}
+      max-pages: ${UPLOAD_PRO_MAX_PAGES:100}
   llm:
     # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
     enabled: ${LLM_ENABLED:true}
@@ -97,6 +118,12 @@ studyguide:
       EMBED:
         FREE: { model: text-embedding-3-small, timeout: 30s }
         PRO: { model: text-embedding-3-small, timeout: 30s }
+
+server:
+  tomcat:
+    # Same ceiling as spring.servlet.multipart.max-request-size. Tomcat's own default is 2 MB.
+    max-http-form-post-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
+    max-swallow-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
 
 management:
   endpoints:

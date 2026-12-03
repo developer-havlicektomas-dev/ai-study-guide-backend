@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.io.InterruptedIOException
 import java.net.URI
@@ -37,6 +39,9 @@ enum class ErrorCode(val status: HttpStatus, val title: String) {
     NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
     CONFLICT(HttpStatus.CONFLICT, "Conflict"),
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "Request body too large"),
+    UNSUPPORTED_MEDIA(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    TOO_MANY_PAGES(HttpStatus.UNPROCESSABLE_CONTENT, "Too many pages"),
+    TOO_MANY_FILES(HttpStatus.UNPROCESSABLE_CONTENT, "Too many files"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Too many requests"),
     LLM_DISABLED(HttpStatus.SERVICE_UNAVAILABLE, "LLM features are switched off"),
     GLOBAL_DAILY_CAP_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Daily LLM spend cap reached"),
@@ -110,6 +115,18 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     @ExceptionHandler(ApiException::class)
     fun api(e: ApiException): ResponseEntity<ProblemDetail> = respond(e.code.problem(e.message, e.properties), e.headers)
 
+    /** Malformed multipart. The size ceiling is [handleMaxUploadSizeExceededException], which the base class already owns. */
+    @ExceptionHandler(MultipartException::class)
+    fun multipart(@Suppress("UNUSED_PARAMETER") e: MultipartException): ResponseEntity<ProblemDetail> =
+        respond(ErrorCode.INVALID_REQUEST.problem("Could not read the upload"))
+
+    /** Servlet ceiling above the plan limit. The plan limit itself is enforced while the file is copied. */
+    override fun handleMaxUploadSizeExceededException(
+        ex: MaxUploadSizeExceededException, headers: HttpHeaders, status: HttpStatusCode, request: WebRequest,
+    ): ResponseEntity<Any> = handleExceptionInternal(
+        ex, ErrorCode.PAYLOAD_TOO_LARGE.problem("File exceeds the upload limit"), headers, status, request,
+    ) ?: ResponseEntity.status(status).body(ErrorCode.PAYLOAD_TOO_LARGE.problem("File exceeds the upload limit"))
+
     @ExceptionHandler(IllegalArgumentException::class)
     fun badRequest(e: IllegalArgumentException) = respond(ErrorCode.INVALID_REQUEST.problem(e.message))
 
@@ -172,6 +189,8 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
         404 -> ErrorCode.NOT_FOUND
         409 -> ErrorCode.CONFLICT
         413 -> ErrorCode.PAYLOAD_TOO_LARGE
+        415 -> ErrorCode.UNSUPPORTED_MEDIA
+        422 -> ErrorCode.TOO_MANY_PAGES
         429 -> ErrorCode.RATE_LIMITED
         503 -> ErrorCode.LLM_UNAVAILABLE
         else -> if (status.is4xxClientError) ErrorCode.INVALID_REQUEST else ErrorCode.INTERNAL_ERROR

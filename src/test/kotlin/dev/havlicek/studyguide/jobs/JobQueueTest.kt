@@ -7,6 +7,8 @@ import dev.havlicek.studyguide.auth.AppUserRepository
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.springframework.test.annotation.DirtiesContext
+import org.springframework.test.annotation.DirtiesContext.ClassMode
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -56,6 +58,7 @@ import kotlin.test.fail
 @ActiveProfiles("test")
 @Import(JobQueueTest.HookConfig::class)
 @Timeout(30, unit = TimeUnit.SECONDS)
+@DirtiesContext(classMode = ClassMode.AFTER_CLASS)
 class JobQueueTest(
     @Autowired private val mvc: MockMvc,
     @Autowired private val users: AppUserRepository,

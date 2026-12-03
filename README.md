@@ -14,6 +14,10 @@ checks the kill switch and the spend caps, and writes one `llm_usage` row (inclu
 **Phase 3**: background jobs. Workers claim with `SELECT … FOR UPDATE SKIP LOCKED`, retry with jittered backoff,
 cancel cooperatively, run `onFinally` once at a terminal state, and stream progress over SSE.
 
+**Phase 4**: ephemeral uploads. JPEG, PNG and PDF are sniffed from magic bytes, streamed into a private temp dir
+with the plan's size limit applied mid-copy, and deleted when the `EXTRACT_DOCUMENT` job finishes. Only the
+extracted text, sha256, size and mime are stored. Images wait for OCR (Phase 5).
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -102,6 +106,19 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `JOBS_EVENT_POLL_INTERVAL` | SSE poll of `job_event` | default `250ms` |
 | `JOBS_MAX_ATTEMPTS` | new jobs | default `3` |
 | `JOBS_SHUTDOWN_WAIT` | runner stop | default `20s`. In-flight work is re-queued and the attempt is given back |
+| `UPLOAD_TEMP_DIR` | upload originals | optional. Default `${java.io.tmpdir}/ai-study-guide-uploads`. Leave unset rather than empty |
+| `UPLOAD_SWEEP_AGE` | leftover originals | default `15m`. Startup runs the same sweep |
+| `UPLOAD_SWEEP_INTERVAL` | sweeper | default `1m` |
+| `UPLOAD_IMAGE_LONG_EDGE` | image normalize | default `1600` px |
+| `UPLOAD_TEXT_PAGE_CHARS` | pasted text pages | default `3000` |
+| `UPLOAD_FREE_MAX_BYTES` | FREE plan | default `10485760` (10 MB) per file |
+| `UPLOAD_FREE_MAX_FILES` | FREE plan | default `5` per request |
+| `UPLOAD_FREE_MAX_PAGES` | FREE plan | default `20` per document |
+| `UPLOAD_PRO_MAX_BYTES` | PRO plan | default `26214400` (25 MB) per file |
+| `UPLOAD_PRO_MAX_FILES` | PRO plan | default `20` per request |
+| `UPLOAD_PRO_MAX_PAGES` | PRO plan | default `100` per document |
+| `MULTIPART_MAX_FILE_SIZE` | servlet ceiling | default `32MB`. Above the plan limit; the plan limit is enforced while streaming |
+| `MULTIPART_MAX_REQUEST_SIZE` | servlet ceiling | default `600MB`. Also Tomcat's max POST and swallow size |
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
 | `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
 
@@ -203,7 +220,62 @@ Start the events `curl` in another terminal before the dummy finishes if you wan
 connects afterwards still receives the full log, then the stream closes. Repeating the POST with the same
 `Idempotency-Key` returns the same `jobId`. Another user's id is a 404. Cancelling a finished job is a 409.
 
-## API (Phase 1, 2 and 3)
+## Uploads (Phase 4)
+
+`POST /api/v1/documents` accepts one or more parts named `file` (JPEG, PNG or PDF). The type is sniffed from the
+first bytes (`FFD8FF`, `89504E47`, `%PDF-`), not from the `Content-Type` header or the file name. A mismatch or an
+unknown type is 415 `UNSUPPORTED_MEDIA`. Each file is copied into `{UPLOAD_TEMP_DIR}/{documentId}/original` (directory
+`0700`, file `0600`) and the copy stops as soon as the plan's byte limit is crossed: 413 `PAYLOAD_TOO_LARGE` and the
+partial file is deleted. Too many files or pages is 422 (`TOO_MANY_FILES`, `TOO_MANY_PAGES`).
+
+| Plan | Bytes / file | Files / request | Pages / document |
+|---|---|---|---|
+| FREE | 10 MB | 5 | 20 |
+| PRO | 25 MB | 20 | 100 |
+
+Everyone is FREE until Phase 11. With `DEV_PLAN_OVERRIDE_ENABLED=true`, `X-Plan: PRO` selects the PRO row.
+`spring.servlet.multipart` (32 MB / 600 MB) is only a process-wide ceiling above those limits.
+
+The response is **202** and a JSON **array** of `{documentId, jobId}`, one entry per file. Each file is its own
+document and `EXTRACT_DOCUMENT` job. `POST /api/v1/documents/text` takes `{title?, text}` and returns **202** with a
+single `{documentId, jobId}`.
+
+The job writes `document_page` rows and then `onFinally` deletes the temp file and sets `originalDeletedAt`:
+
+- PDF with a text layer: Apache PDFBox, one row per page, `extraction: TEXT_LAYER`. No model call. A page with no
+  text is stored empty and `unreadable.code` is `NO_TEXT_LAYER` (OCR is Phase 5); the document is still `READY`.
+- Pasted text: split on form feed, then on paragraph boundaries near `UPLOAD_TEXT_PAGE_CHARS` (default 3000).
+  `extraction: PASTED`.
+- Images: EXIF orientation is applied, the long edge is scaled to about 1600 px, and the file is re-encoded without
+  EXIF. Phase 4 does not OCR. The handler marks the document `FAILED` with `error.code` `OCR_NOT_AVAILABLE` and the
+  job fails once (no retry). Phase 5 replaces that hook. The temp file is still deleted.
+
+sha256 and `sizeBytes` are the original upload, before image re-encoding. Logs record ids, sizes and page counts
+only. A sweeper deletes temp directories older than 15 minutes, including once at startup so a crash cannot leave
+an original behind. `GET` and `DELETE` of another user's document are 404. `DELETE` soft-deletes the document and
+removes its page rows.
+
+```bash
+# $API_KEY is any X-API-Key for this server (locally, the DEV_API_KEY).
+curl -s -X POST -H "X-API-Key: $API_KEY" \
+  -F "file=@notes.pdf;type=application/pdf" \
+  localhost:8080/api/v1/documents
+# 202 [{"documentId":"...","jobId":"..."}]
+
+curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"title":"Notes","text":"Page one\u000cPage two"}' \
+  localhost:8080/api/v1/documents/text
+# 202 {"documentId":"...","jobId":"..."}
+
+curl -s -H "X-API-Key: $API_KEY" localhost:8080/api/v1/documents
+curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/documents/$DOCUMENT_ID"
+curl -s -X DELETE -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/documents/$DOCUMENT_ID"   # 204
+```
+
+Poll `GET /api/v1/jobs/{jobId}` until `SUCCEEDED` (or watch `/events`). A digital PDF is then `READY` with
+`pages[].text`. The per-job directory under the temp dir is gone.
+
+## API (Phase 1, 2, 3 and 4)
 
 | Method & path | Auth | |
 |---|---|---|
@@ -215,6 +287,11 @@ connects afterwards still receives the full log, then the stream closes. Repeati
 | `GET /api/v1/jobs/{id}` | `X-API-Key` | status, progress, message, result, error, attempts. Another user's job is 404 |
 | `GET /api/v1/jobs/{id}/events` | `X-API-Key` | `text/event-stream`. `Last-Event-ID` resumes. Ends on succeeded / failed / cancelled |
 | `POST /api/v1/jobs/{id}/cancel` | `X-API-Key` | queued → cancelled now; running → cooperative cancel. 409 if already terminal |
+| `POST /api/v1/documents` | `X-API-Key` | multipart, one or more `file` parts. 202 `[{documentId, jobId}]` |
+| `POST /api/v1/documents/text` | `X-API-Key` | JSON `{title?, text}`. 202 `{documentId, jobId}` |
+| `GET /api/v1/documents` | `X-API-Key` | own documents only, no page text |
+| `GET /api/v1/documents/{id}` | `X-API-Key` | status, sha256, size, mime, and page texts. Another user is 404 |
+| `DELETE /api/v1/documents/{id}` | `X-API-Key` | 204. Soft-deletes the document and deletes its pages. Another user is 404 |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 
