@@ -7,6 +7,12 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/ai_study_guide}
     username: ${DB_USERNAME:ai_study_guide}
     password: ${DB_PASSWORD:}
+  servlet:
+    multipart:
+      # Process-wide ceiling, above the largest plan (PRO is 25 MB per file). The plan limit is applied
+      # while the bytes are copied into the private temp dir; this only stops a runaway body.
+      max-file-size: ${MULTIPART_MAX_FILE_SIZE:32MB}
+      max-request-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
   flyway:
     enabled: true
   docker:
@@ -32,6 +38,97 @@ studyguide:
   dev:
     # Optional dev/CI user: the API key is hashed (SHA-256) at startup, never stored or logged in clear.
     api-key: ${DEV_API_KEY:}
+    # POST /api/v1/dev/llm/ping is not registered unless this is true.
+    llm-ping-enabled: ${DEV_LLM_PING_ENABLED:false}
+    # POST /api/v1/dev/jobs/dummy is not registered unless this is true.
+    dummy-jobs-enabled: ${DEV_DUMMY_JOBS_ENABLED:false}
+    # X-Plan: PRO is ignored unless this is true. Users are FREE until Phase 11.
+    plan-override-enabled: ${DEV_PLAN_OVERRIDE_ENABLED:false}
+  jobs:
+    worker-count: ${JOBS_WORKER_COUNT:2}
+    poll-interval: ${JOBS_POLL_INTERVAL:500ms}
+    # A RUNNING lock older than this is re-queued, or FAILED once attempts are used up.
+    lock-timeout: ${JOBS_LOCK_TIMEOUT:10m}
+    retry-base: ${JOBS_RETRY_BASE:1s}
+    retry-cap: ${JOBS_RETRY_CAP:60s}
+    heartbeat-interval: ${JOBS_HEARTBEAT_INTERVAL:15s}
+    event-poll-interval: ${JOBS_EVENT_POLL_INTERVAL:250ms}
+    max-attempts: ${JOBS_MAX_ATTEMPTS:3}
+    shutdown-wait: ${JOBS_SHUTDOWN_WAIT:20s}
+  uploads:
+    # Private directory. Originals live here only until the extract job finishes or the sweeper deletes them.
+    temp-dir: ${UPLOAD_TEMP_DIR:${java.io.tmpdir}/ai-study-guide-uploads}
+    sweep-age: ${UPLOAD_SWEEP_AGE:15m}
+    sweep-interval: ${UPLOAD_SWEEP_INTERVAL:1m}
+    image-long-edge: ${UPLOAD_IMAGE_LONG_EDGE:1600}
+    text-page-chars: ${UPLOAD_TEXT_PAGE_CHARS:3000}
+    free:
+      max-bytes-per-file: ${UPLOAD_FREE_MAX_BYTES:10485760}
+      max-files: ${UPLOAD_FREE_MAX_FILES:5}
+      max-pages: ${UPLOAD_FREE_MAX_PAGES:20}
+    pro:
+      max-bytes-per-file: ${UPLOAD_PRO_MAX_BYTES:26214400}
+      max-files: ${UPLOAD_PRO_MAX_FILES:20}
+      max-pages: ${UPLOAD_PRO_MAX_PAGES:100}
+  ocr:
+    # Pages in flight against the OCR profile. PDFs with a text layer never call the model.
+    concurrency: ${OCR_CONCURRENCY:3}
+    # Raster DPI for a PDF page that has no text layer. The bitmap stays in memory.
+    render-dpi: ${OCR_RENDER_DPI:150}
+  llm:
+    # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
+    enabled: ${LLM_ENABLED:true}
+    # DEV and EVAL share the dev/eval budget. PROD does not.
+    environment: ${LLM_ENVIRONMENT:DEV}
+    safety-identifier-salt: ${LLM_SAFETY_IDENTIFIER_SALT:}
+    # Input tokens above this count are priced times long-context-price-factor.
+    long-context-input-limit: 272000
+    # 1.0 means no change — verify on the OpenAI pricing page before raising it.
+    long-context-price-factor: ${LLM_LONG_CONTEXT_PRICE_FACTOR:1.0}
+    caps:
+      global-daily-usd: ${LLM_GLOBAL_DAILY_USD:5}
+      free-monthly-usd: ${LLM_MONTHLY_CAP_FREE_USD:0.30}
+      pro-monthly-usd: ${LLM_MONTHLY_CAP_PRO_USD:5}
+      dev-budget-usd: ${LLM_DEV_BUDGET_USD:10}
+      dev-refuse-at-usd: ${LLM_DEV_REFUSE_AT_USD:8}
+    # USD per 1M tokens: input / cached input / output. Embeddings have no output price.
+    prices:
+      # Bracketed so the dot in gpt-6.1-terra stays one map key.
+      "[gpt-6.1-terra]":
+        input-per-million: "1.00"
+        cached-input-per-million: "0.05"
+        output-per-million: "5.00"
+      "[gpt-6-luna]":
+        input-per-million: "0.10"
+        cached-input-per-million: "0.01"
+        output-per-million: "0.50"
+      "[text-embedding-3-small]":
+        input-per-million: "0.02"
+        cached-input-per-million: "0"
+        output-per-million: "0"
+    # Defaults live in LlmDefaults too, so a missing row still routes. Override a single field here.
+    profiles:
+      OCR:
+        FREE: { model: gpt-6-luna, effort: "none", max-output-tokens: 4096, timeout: 120s }
+        PRO: { model: gpt-6.1-terra, effort: "none", max-output-tokens: 4096, timeout: 120s }
+      GENERATE:
+        FREE: { model: gpt-6-luna, effort: low, max-output-tokens: 8192, timeout: 180s }
+        PRO: { model: gpt-6.1-terra, effort: low, max-output-tokens: 8192, timeout: 180s }
+      GRADE:
+        FREE: { model: gpt-6-luna, effort: "none", max-output-tokens: 2048, timeout: 60s }
+        PRO: { model: gpt-6.1-terra, effort: "none", max-output-tokens: 2048, timeout: 60s }
+      ASK:
+        FREE: { model: gpt-6-luna, effort: low, max-output-tokens: 2048, timeout: 90s }
+        PRO: { model: gpt-6.1-terra, effort: low, max-output-tokens: 2048, timeout: 90s }
+      EMBED:
+        FREE: { model: text-embedding-3-small, timeout: 30s }
+        PRO: { model: text-embedding-3-small, timeout: 30s }
+
+server:
+  tomcat:
+    # Same ceiling as spring.servlet.multipart.max-request-size. Tomcat's own default is 2 MB.
+    max-http-form-post-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
+    max-swallow-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
 
 management:
   endpoints:

@@ -14,6 +14,11 @@ java {
 	}
 }
 
+// DevSpend is a second main (the devSpend task). The application entry stays the Boot one.
+springBoot {
+	mainClass.set("dev.havlicek.studyguide.StudyGuideApplicationKt")
+}
+
 repositories {
 	mavenCentral()
 }
@@ -30,6 +35,9 @@ dependencies {
 	implementation("org.flywaydb:flyway-database-postgresql")
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 	implementation("tools.jackson.module:jackson-module-kotlin")
+	// Phase 4: PDF text layer. Images are normalized with the JDK ImageIO plus metadata-extractor for EXIF orientation.
+	implementation("org.apache.pdfbox:pdfbox:3.0.7")
+	implementation("com.drewnoakes:metadata-extractor:2.19.0")
 	// OpenAI via Spring AI 2.1 (built on the official openai-java SDK); spring.ai.openai.chat.api=responses
 	implementation("org.springframework.ai:spring-ai-starter-model-openai")
 	runtimeOnly("org.postgresql:postgresql")
@@ -92,3 +100,12 @@ val secretScan by tasks.registering(Exec::class) {
 }
 
 tasks.check { dependsOn(secretScan) }
+
+// Prints DEV+EVAL spend vs the budget. Needs DB_URL / DB_USERNAME / DB_PASSWORD; ceilings default to $10 / refuse at $8.
+val devSpend by tasks.registering(JavaExec::class) {
+	group = "application"
+	description = "Prints total DEV+EVAL LLM spend versus the budget (DB_URL, DB_USERNAME, DB_PASSWORD)"
+	classpath = sourceSets.main.get().runtimeClasspath
+	mainClass.set("dev.havlicek.studyguide.usage.DevSpend")
+	dependsOn(tasks.classes)
+}
