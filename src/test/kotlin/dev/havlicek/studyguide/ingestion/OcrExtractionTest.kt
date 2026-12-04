@@ -296,14 +296,13 @@ class OcrExtractionTest(
 
     @Test
     fun `ocr pages stay within the concurrency limit`() {
+        // The sleep keeps two workers inside the fake together. The job's wall clock also
+        // includes PDF render and the ledger, so overlap is maxInFlight, not elapsed time.
         ocr.delayMillis = 120
         val (documentId, jobId) = upload(TestFiles.pdf(null, null, null, null), "pages.pdf", "application/pdf")
-        val started = System.nanoTime()
         finish(jobId)
-        val elapsedMs = (System.nanoTime() - started) / 1_000_000
         assertEquals(4, ocr.calls().size)
         assertEquals(2, ocr.maxInFlight)
-        assertTrue(elapsedMs < 120L * 4, "pages look sequential: ${elapsedMs}ms for 4 pages")
         assertEquals(4, usageCount())
         assertEquals(DocumentStatus.READY, documents.get(userId, documentId).status)
         assertFalse(storage.exists(documentId))
