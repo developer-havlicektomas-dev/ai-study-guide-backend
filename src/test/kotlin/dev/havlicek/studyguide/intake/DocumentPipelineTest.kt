@@ -6,12 +6,15 @@ import dev.havlicek.studyguide.auth.ApiKeyRepository
 import dev.havlicek.studyguide.auth.AppUserRepository
 import dev.havlicek.studyguide.jobs.JobService
 import dev.havlicek.studyguide.jobs.JobStatus
+import dev.havlicek.studyguide.llm.FakeOcrConfig
+import dev.havlicek.studyguide.llm.FakeOcrTransport
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
 import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.annotation.DirtiesContext.ClassMode
@@ -38,10 +41,12 @@ import kotlin.test.fail
         "studyguide.jobs.retry-base=20ms",
         "studyguide.jobs.retry-cap=40ms",
         "studyguide.jobs.shutdown-wait=2s",
+        "studyguide.ocr.transport=fake",
     ],
 )
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Import(FakeOcrConfig::class)
 @DirtiesContext(classMode = ClassMode.AFTER_CLASS)
 @Timeout(45, unit = TimeUnit.SECONDS)
 class DocumentPipelineTest(
@@ -52,12 +57,14 @@ class DocumentPipelineTest(
     @Autowired private val documents: DocumentService,
     @Autowired private val storage: UploadStorage,
     @Autowired private val json: JsonMapper,
+    @Autowired private val ocr: FakeOcrTransport,
 ) {
     private lateinit var key: String
     private lateinit var userId: UUID
 
     @BeforeEach
     fun user() {
+        ocr.reset()
         key = ApiKeyHasher.generate()
         userId = users.upsertByFirebaseUid("pipe-" + UUID.randomUUID(), "student@example.com")
         keys.register(userId, key, "test")
@@ -79,23 +86,25 @@ class DocumentPipelineTest(
             jsonPath("$.originalDeletedAt") { isNotEmpty() }
         }
         assertEquals(JobStatus.SUCCEEDED, jobs.get(userId, jobId).status)
+        assertEquals(emptyList(), ocr.calls())
         assertFalse(storage.exists(documentId))
     }
 
     @Test
-    fun `an image job fails once and the temp dir is empty`() {
+    fun `an image job succeeds with OCR text and the temp dir is empty`() {
         val (documentId, jobId) = upload(TestFiles.jpeg(16, 12), "photo.jpg", "image/jpeg")
         await("image") {
             val job = jobs.get(userId, jobId)
-            job.status == JobStatus.FAILED && !storage.exists(documentId)
+            job.status == JobStatus.SUCCEEDED && !storage.exists(documentId)
         }
         val job = jobs.get(userId, jobId)
         assertEquals(1, job.attempts)
-        assertEquals("OCR_NOT_AVAILABLE", job.error!!.path("code").asString())
+        assertEquals(1, job.result!!.path("ocrPageCount").asInt())
         val doc = documents.get(userId, documentId)
-        assertEquals(DocumentStatus.FAILED, doc.status)
-        assertEquals("OCR_NOT_AVAILABLE", doc.error!!.path("code").asString())
-        assertEquals(emptyList(), doc.pages.map { it.text })
+        assertEquals(DocumentStatus.READY, doc.status)
+        assertEquals(FakeOcrTransport.DEFAULT_TEXT, doc.pages.single().text)
+        assertEquals(Extraction.OCR, doc.pages.single().extraction)
+        assertEquals(1, ocr.calls().size)
         assertFalse(storage.exists(documentId))
     }
 

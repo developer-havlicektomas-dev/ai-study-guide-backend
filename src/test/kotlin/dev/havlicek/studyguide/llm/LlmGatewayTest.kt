@@ -46,7 +46,7 @@ class LlmGatewayTest {
     @Test
     fun `a call is booked once with cached and reasoning tokens and the safety identifier`() {
         val model = ScriptedChatModel { response(input = 1000, cached = 200, output = 50, reasoning = 40, text = "ok") }
-        val gateway = LlmGateway(model, ModelProfiles(props), guard, recorder, props)
+        val gateway = gateway(model)
         val result = gateway.complete(request())
         assertEquals(1, store.rows.size)
         val row = store.rows.single()
@@ -78,7 +78,7 @@ class LlmGatewayTest {
         val registry = ObservationRegistry.create()
         registry.observationConfig().observationHandler(LlmUsageObservationHandler(recorder))
         val model = ObservingChatModel(registry) { response(10, 0, 4, 1, "pong") }
-        val gateway = LlmGateway(model, ModelProfiles(props), guard, recorder, props)
+        val gateway = gateway(model)
         val result = gateway.complete(request(job = LlmJob.ASK))
         assertEquals(1, store.rows.size)
         assertEquals(10, store.rows.single().inputTokens)
@@ -91,7 +91,7 @@ class LlmGatewayTest {
     @Test
     fun `timeout and upstream 503 map to ProblemDetail codes and book a zero row`() {
         val model = ScriptedChatModel { throw TimeoutException("timed out while reading the note") }
-        val gateway = LlmGateway(model, ModelProfiles(props), guard, recorder, props)
+        val gateway = gateway(model)
         val timeout = assertFailsWith<ApiException> { gateway.complete(request()) }
         assertEquals(ErrorCode.LLM_TIMEOUT, timeout.code)
         assertEquals(504, timeout.code.status.value())
@@ -118,7 +118,7 @@ class LlmGatewayTest {
     fun `a refused call writes no ledger row`() {
         val store = ProbingStore()
         val model = ScriptedChatModel { error("model must not be called") }
-        val gateway = LlmGateway(model, ModelProfiles(props), LlmGuard(store, LlmProperties(enabled = false), Clock.systemUTC()), recorder, props)
+        val gateway = gateway(model, LlmGuard(store, LlmProperties(enabled = false), Clock.systemUTC()))
         // recorder points at the other store; the guard throws first, so neither is written
         assertEquals(ErrorCode.LLM_DISABLED, assertFailsWith<ApiException> { gateway.complete(request()) }.code)
         assertEquals(0, this.store.rows.size)
@@ -133,7 +133,7 @@ class LlmGatewayTest {
             model.prompts += prompt
             if (calls.incrementAndGet() == 1) Flux.just(response(8, 2, 3, 0, "s")) else Flux.error(TimeoutException("slow"))
         }
-        val gateway = LlmGateway(model, ModelProfiles(props), guard, recorder, props)
+        val gateway = gateway(model)
         val text = gateway.stream(request()).map { it.result!!.output.text ?: "" }.blockLast(Duration.ofSeconds(5))
         assertEquals("s", text)
         assertEquals(1, store.rows.size)
@@ -148,6 +148,16 @@ class LlmGatewayTest {
     }
 
     private fun request(job: LlmJob = LlmJob.GRADE) = LlmRequest(user, Plan.FREE, job, userText = "Reply with the single word pong.")
+
+    private fun gateway(model: ChatModel, guard: LlmGuard = this.guard) = LlmGateway(
+        model,
+        ModelProfiles(props),
+        guard,
+        recorder,
+        props,
+        OcrTransport { error("ocr not used") },
+        tools.jackson.databind.json.JsonMapper.builder().build(),
+    )
 }
 
 internal class RecordingStore : LlmUsageStore {

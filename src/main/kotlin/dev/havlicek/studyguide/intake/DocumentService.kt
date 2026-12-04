@@ -6,6 +6,7 @@ import dev.havlicek.studyguide.ingestion.PastedTextPager
 import dev.havlicek.studyguide.ingestion.PdfTextExtractor
 import dev.havlicek.studyguide.jobs.JobService
 import dev.havlicek.studyguide.jobs.JobType
+import dev.havlicek.studyguide.llm.Plan
 import dev.havlicek.studyguide.llm.PlanResolver
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.Part
@@ -47,6 +48,7 @@ data class PageView(
     val pageNo: Int,
     val text: String,
     val extraction: Extraction,
+    val language: String?,
     val legibility: String?,
     val unreadable: JsonNode?,
     val model: String?,
@@ -76,13 +78,17 @@ class DocumentWriter(
     private val jobs: JobService,
     private val json: JsonMapper,
 ) {
-    /** Document row and EXTRACT_DOCUMENT job commit together. The temp file is already on disk. */
+    /**
+     * Document row and EXTRACT_DOCUMENT job commit together. The temp file is already on disk.
+     * [plan] is the plan at upload time, so OCR can route after the request is gone.
+     */
     @Transactional
-    fun persist(userId: UUID, staged: List<StagedUpload>): List<AcceptedDocument> = staged.map { item ->
+    fun persist(userId: UUID, staged: List<StagedUpload>, plan: Plan): List<AcceptedDocument> = staged.map { item ->
         store.insertReceived(userId, item)
         val payload = json.createObjectNode()
         payload.put("documentId", item.id.toString())
         payload.put("maxPages", item.maxPages)
+        payload.put("plan", plan.name)
         val jobId = jobs.enqueue(userId, JobType.EXTRACT_DOCUMENT, payload, null)
         AcceptedDocument(item.id, jobId)
     }
@@ -103,7 +109,8 @@ class DocumentService(
     fun acceptFiles(userId: UUID, request: HttpServletRequest): List<AcceptedDocument> {
         val uploads = uploads(request)
         if (uploads.isEmpty()) throw ApiException(ErrorCode.INVALID_REQUEST, "At least one file part named 'file' is required")
-        val limits = props.limits(plans.resolve(request))
+        val plan = plans.resolve(request)
+        val limits = props.limits(plan)
         if (uploads.size > limits.maxFiles) {
             throw ApiException(
                 ErrorCode.TOO_MANY_FILES,
@@ -128,7 +135,7 @@ class DocumentService(
                     throw e
                 }
             }
-            val accepted = writer.persist(userId, staged)
+            val accepted = writer.persist(userId, staged, plan)
             accepted.forEach { item ->
                 val file = staged.first { it.id == item.documentId }
                 log.info(
@@ -149,7 +156,8 @@ class DocumentService(
         val body = text ?: throw ApiException(ErrorCode.INVALID_REQUEST, "text is required")
         if (body.isBlank()) throw ApiException(ErrorCode.INVALID_REQUEST, "text is required")
         val cleanTitle = cleanTitle(title)
-        val limits = props.limits(plans.resolve(request))
+        val plan = plans.resolve(request)
+        val limits = props.limits(plan)
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         if (bytes.size.toLong() > limits.maxBytesPerFile) {
             throw ApiException(
@@ -171,7 +179,7 @@ class DocumentService(
         try {
             val written = storage.writeBounded(id, ByteArrayInputStream(bytes), limits.maxBytesPerFile)
             staged += StagedUpload(id, cleanTitle, SourceKind.TEXT, TEXT_MIME, written.size, written.sha256, limits.maxPages)
-            val accepted = writer.persist(userId, staged).single()
+            val accepted = writer.persist(userId, staged, plan).single()
             log.info(
                 "accepted document={} job={} bytes={} mime={} kind={}",
                 accepted.documentId, accepted.jobId, written.size, TEXT_MIME, SourceKind.TEXT,
@@ -189,7 +197,7 @@ class DocumentService(
     fun get(userId: UUID, id: UUID): DocumentDetail {
         val document = store.findForUser(userId, id) ?: throw ApiException(ErrorCode.NOT_FOUND, "Document not found")
         val pages = store.pages(id).map {
-            PageView(it.pageNo, it.text, it.extraction, it.legibility, it.unreadable, it.model)
+            PageView(it.pageNo, it.text, it.extraction, it.language, it.legibility, it.unreadable, it.model)
         }
         return document.toDetail(pages)
     }

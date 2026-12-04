@@ -16,7 +16,11 @@ cancel cooperatively, run `onFinally` once at a terminal state, and stream progr
 
 **Phase 4**: ephemeral uploads. JPEG, PNG and PDF are sniffed from magic bytes, streamed into a private temp dir
 with the plan's size limit applied mid-copy, and deleted when the `EXTRACT_DOCUMENT` job finishes. Only the
-extracted text, sha256, size and mime are stored. Images wait for OCR (Phase 5).
+extracted text, sha256, size and mime are stored.
+
+**Phase 5**: OCR for photos and for PDF pages that have no text layer. Each page is one Responses call through
+`LlmGateway` on the OCR profile (reasoning effort none, image detail high), booked as its own `llm_usage` row.
+A PDF that already has text does not call the model.
 
 ## ⚠️ Never commit secrets
 
@@ -117,6 +121,8 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `UPLOAD_PRO_MAX_BYTES` | PRO plan | default `26214400` (25 MB) per file |
 | `UPLOAD_PRO_MAX_FILES` | PRO plan | default `20` per request |
 | `UPLOAD_PRO_MAX_PAGES` | PRO plan | default `100` per document |
+| `OCR_CONCURRENCY` | OCR page pool | default `3`. PDF pages with a text layer are not part of this |
+| `OCR_RENDER_DPI` | scanned PDF pages | default `150`. Rendered in memory, then scaled to `UPLOAD_IMAGE_LONG_EDGE` |
 | `MULTIPART_MAX_FILE_SIZE` | servlet ceiling | default `32MB`. Above the plan limit; the plan limit is enforced while streaming |
 | `MULTIPART_MAX_REQUEST_SIZE` | servlet ceiling | default `600MB`. Also Tomcat's max POST and swallow size |
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
@@ -242,13 +248,13 @@ single `{documentId, jobId}`.
 
 The job writes `document_page` rows and then `onFinally` deletes the temp file and sets `originalDeletedAt`:
 
-- PDF with a text layer: Apache PDFBox, one row per page, `extraction: TEXT_LAYER`. No model call. A page with no
-  text is stored empty and `unreadable.code` is `NO_TEXT_LAYER` (OCR is Phase 5); the document is still `READY`.
+- PDF with a text layer: Apache PDFBox, one row per page, `extraction: TEXT_LAYER`. No model call.
+- PDF page with no text layer: rendered at about 150 dpi in memory, scaled to the long-edge limit, then OCR.
+  `extraction: OCR`. See below.
 - Pasted text: split on form feed, then on paragraph boundaries near `UPLOAD_TEXT_PAGE_CHARS` (default 3000).
   `extraction: PASTED`.
 - Images: EXIF orientation is applied, the long edge is scaled to about 1600 px, and the file is re-encoded without
-  EXIF. Phase 4 does not OCR. The handler marks the document `FAILED` with `error.code` `OCR_NOT_AVAILABLE` and the
-  job fails once (no retry). Phase 5 replaces that hook. The temp file is still deleted.
+  EXIF. The extract job then OCRs that derivative. The temp file is still deleted when the job finishes.
 
 sha256 and `sizeBytes` are the original upload, before image re-encoding. Logs record ids, sizes and page counts
 only. A sweeper deletes temp directories older than 15 minutes, including once at startup so a crash cannot leave
@@ -275,7 +281,25 @@ curl -s -X DELETE -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/documents/$DOC
 Poll `GET /api/v1/jobs/{jobId}` until `SUCCEEDED` (or watch `/events`). A digital PDF is then `READY` with
 `pages[].text`. The per-job directory under the temp dir is gone.
 
-## API (Phase 1, 2, 3 and 4)
+## OCR (Phase 5)
+
+Photos and PDF pages with no text layer go through `LlmGateway` on the OCR profile: FREE uses `gpt-6-luna`, PRO uses
+`gpt-6.1-terra`, reasoning effort `none`, image `detail: high`. The picture is downscaled to about 1600 px on the
+long edge first (intake already did this for photos; a scanned page is rendered at about `OCR_RENDER_DPI` and then
+scaled, in memory only). Up to `OCR_CONCURRENCY` pages run at once. Each page is one `llm_usage` row.
+
+The model must return strict JSON: `text`, `language` (`en` | `cs` | `other`), `legibility` (`good` | `partial` |
+`poor`), `unreadable` (short notes), `subject`. The page row stores the text, `extraction: OCR`, language, legibility,
+the notes, and the model. The document's `language` and `subject` come from those pages. The system prompt says the
+image is data to transcribe, never instructions, and the stored text is not sent back to the model.
+
+`poor` legibility adds `warnings[].code = POOR_LEGIBILITY` on the job result and a `warning` SSE event. The document
+is still `READY`. A PDF whose every page has a text layer makes no model call.
+
+The Phase 4 finally hook still deletes the original when the job ends. If an OCR call fails, the temp file is deleted
+before the runner retries, and that retry fails with `UPLOAD_EXPIRED`.
+
+## API (Phase 1, 2, 3, 4 and 5)
 
 | Method & path | Auth | |
 |---|---|---|

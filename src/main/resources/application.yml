@@ -70,6 +70,11 @@ studyguide:
       max-bytes-per-file: ${UPLOAD_PRO_MAX_BYTES:26214400}
       max-files: ${UPLOAD_PRO_MAX_FILES:20}
       max-pages: ${UPLOAD_PRO_MAX_PAGES:100}
+  ocr:
+    # Pages in flight against the OCR profile. PDFs with a text layer never call the model.
+    concurrency: ${OCR_CONCURRENCY:3}
+    # Raster DPI for a PDF page that has no text layer. The bitmap stays in memory.
+    render-dpi: ${OCR_RENDER_DPI:150}
   llm:
     # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
     enabled: ${LLM_ENABLED:true}

@@ -150,6 +150,25 @@ class JobStore(
         appendEvent(id, JobEventType.PROGRESS, progress, message, now)
     }
 
+    /** Refreshes the lock and appends a `warning` event. The progress percent is left as it is. */
+    fun saveWarning(id: UUID, worker: String, message: String) {
+        val now = clock.instant()
+        val updated = jdbc.sql(
+            """
+            UPDATE job SET locked_at = :now
+            WHERE id = :id AND status = 'RUNNING' AND locked_by = :worker AND cancel_requested_at IS NULL
+            """.trimIndent()
+        ).param("id", id).param("worker", worker).param("now", now.toOffset()).update()
+        if (updated != 1) {
+            val state = lockState(id)
+            if (state != null && state.status == JobStatus.RUNNING && state.lockedBy == worker && state.cancelRequested) {
+                throw JobCancelledException()
+            }
+            throw JobLockLostException()
+        }
+        appendEvent(id, JobEventType.WARNING, null, message, now)
+    }
+
     fun markSucceeded(job: ClaimedJob, result: JsonNode?): WriteOutcome {
         val now = clock.instant()
         val updated = jdbc.sql(
