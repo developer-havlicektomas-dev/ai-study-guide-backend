@@ -4,3 +4,13 @@ spring:
     url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/ai_study_guide_test}
     username: ${DB_USERNAME:ai_study_guide}
     password: ${DB_PASSWORD:}
+
+# The queue stays idle here so one test class does not claim rows another class inserted.
+# JobQueueTest turns workers back on.
+studyguide:
+  jobs:
+    worker-count: 0
+  # Shared by every @ActiveProfiles("test") context. The sweeper thread stays quiet; startup still sweeps once.
+  uploads:
+    temp-dir: build/test-uploads
+    sweep-interval: 1h
