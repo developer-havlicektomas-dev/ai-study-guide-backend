@@ -4,6 +4,7 @@ import dev.havlicek.studyguide.auth.API_KEY_HEADER
 import dev.havlicek.studyguide.auth.ApiKeyHasher
 import dev.havlicek.studyguide.auth.ApiKeyRepository
 import dev.havlicek.studyguide.auth.AppUserRepository
+import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -73,7 +74,7 @@ class MeEndpointTest(
             status { isOk() }
             jsonPath("$.id") { value(userId.toString()) }
             jsonPath("$.email") { value("student@example.com") }
-            jsonPath("$.preferredLanguage") { value("en") }
+            jsonPath("$.preferredLanguage") { value(nullValue()) }
             jsonPath("$.authenticatedVia") { value("API_KEY") }
         }
     }

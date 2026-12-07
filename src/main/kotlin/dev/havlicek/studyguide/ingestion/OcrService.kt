@@ -27,9 +27,9 @@ data class OcrPage(
 /**
  * Reads images and text-less PDF pages through [LlmGateway.ocrPage].
  *
- * The transcription is stored as page text and is never placed into another prompt. Pages run
- * on a pool capped by [OcrProperties.concurrency]. Progress and warnings are reported from this
- * thread so two pages cannot race the job event sequence.
+ * The transcription is stored as page text and is not logged. Study generation may quote it later
+ * only inside a fenced data block. Pages run on a pool capped by [OcrProperties.concurrency].
+ * Progress and warnings are reported from this thread so two pages cannot race the job event sequence.
  */
 @Component
 class OcrService(

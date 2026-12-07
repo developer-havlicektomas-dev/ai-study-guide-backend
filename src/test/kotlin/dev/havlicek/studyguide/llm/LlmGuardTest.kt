@@ -2,6 +2,7 @@ package dev.havlicek.studyguide.llm
 
 import dev.havlicek.studyguide.api.ApiException
 import dev.havlicek.studyguide.api.ErrorCode
+import dev.havlicek.studyguide.usage.JobUsage
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import dev.havlicek.studyguide.usage.NewLlmUsage
 import dev.havlicek.studyguide.usage.UsageSummary
@@ -103,4 +104,5 @@ class ProbingStore(
     override fun userCostUsd(userId: UUID, from: Instant, to: Instant) = user.also { calls += "user" }
     override fun devEvalCostUsd() = dev.also { calls += "dev" }
     override fun summary(userId: UUID, from: Instant, to: Instant) = UsageSummary()
+    override fun forJob(jobId: UUID) = JobUsage()
 }

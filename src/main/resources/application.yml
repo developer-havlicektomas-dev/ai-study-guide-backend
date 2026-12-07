@@ -75,6 +75,13 @@ studyguide:
     concurrency: ${OCR_CONCURRENCY:3}
     # Raster DPI for a PDF page that has no text layer. The bitmap stays in memory.
     render-dpi: ${OCR_RENDER_DPI:150}
+  study:
+    # One page is chunked on its own, so a quote's offsets stay inside that page's stored text.
+    chunk-chars: ${STUDY_CHUNK_CHARS:1200}
+    window-chars: ${STUDY_WINDOW_CHARS:6000}
+    window-concurrency: ${STUDY_WINDOW_CONCURRENCY:3}
+    # Longer notes are rejected with 422 NOTE_TOO_LONG. They are not truncated.
+    max-input-chars: ${STUDY_MAX_INPUT_CHARS:60000}
   llm:
     # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
     enabled: ${LLM_ENABLED:true}

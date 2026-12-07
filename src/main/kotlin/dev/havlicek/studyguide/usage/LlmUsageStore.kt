@@ -39,12 +39,22 @@ data class NewLlmUsage(
     val environment: LlmEnvironment,
 )
 
+/** Tokens, cost and latency for every ledger row of one job, including failed calls stored as zeros. */
+data class JobUsage(
+    val calls: Int = 0,
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val costUsd: BigDecimal = BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP),
+    val latencyMs: Long = 0,
+)
+
 interface LlmUsageStore {
     fun record(row: NewLlmUsage)
     fun globalCostUsd(from: Instant, to: Instant): BigDecimal
     fun userCostUsd(userId: UUID, from: Instant, to: Instant): BigDecimal
     fun devEvalCostUsd(): BigDecimal
     fun summary(userId: UUID, from: Instant, to: Instant): UsageSummary
+    fun forJob(jobId: UUID): JobUsage
 }
 
 @Repository
@@ -109,6 +119,20 @@ class JdbcLlmUsageStore(private val jdbc: JdbcClient) : LlmUsageStore {
         """.trimIndent()
     ).param("userId", userId).param("from", from.atOffset()).param("to", to.atOffset()).query { rs, _ ->
         UsageSummary(rs.getInt(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getBigDecimal(6).money())
+    }.single()
+
+    override fun forJob(jobId: UUID): JobUsage = jdbc.sql(
+        """
+        SELECT COUNT(*)::int,
+               COALESCE(SUM(input_tokens), 0),
+               COALESCE(SUM(output_tokens), 0),
+               COALESCE(SUM(cost_usd), 0),
+               COALESCE(SUM(latency_ms), 0)
+        FROM llm_usage
+        WHERE job_id = :jobId
+        """.trimIndent()
+    ).param("jobId", jobId).query { rs, _ ->
+        JobUsage(rs.getInt(1), rs.getLong(2), rs.getLong(3), rs.getBigDecimal(4).money(), rs.getLong(5))
     }.single()
 
     private fun Instant.atOffset(): OffsetDateTime = atOffset(ZoneOffset.UTC)

@@ -12,7 +12,7 @@ import java.util.UUID
 data class MeResponse(
     val id: UUID,
     val email: String?,
-    val preferredLanguage: String,
+    val preferredLanguage: String?,
     val ageConfirmedAt: Instant?,
     val createdAt: Instant,
     val authenticatedVia: String,

@@ -22,6 +22,10 @@ extracted text, sha256, size and mime are stored.
 `LlmGateway` on the OCR profile (reasoning effort none, image detail high), booked as its own `llm_usage` row.
 A PDF that already has text does not call the model.
 
+**Phase 6**: study sets. `POST /api/v1/study-sets` enqueues `GENERATE_STUDY_SET`, which writes an explanation
+and a multiple-choice quiz in English or Czech. Every quote is an exact slice of a stored page. FLASHCARDS and
+TEST are rejected until Phase 7.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -69,7 +73,7 @@ curl -s -H "X-API-Key: $DEV_API_KEY" localhost:8080/api/v1/me   # 200, the dev u
 
 ```bash
 ./gradlew build      # unit + integration tests against Postgres DB ai_study_guide_test, secretScan; no OpenAI calls
-./gradlew liveTest   # @Tag("live") tests against OpenAI; runs only if OPENAI_API_KEY is set (costs < $0.01)
+./gradlew liveTest   # @Tag("live") tests against OpenAI; runs only if OPENAI_API_KEY is set (a few cents)
 ./gradlew devSpend   # prints DEV+EVAL spend vs the $10 budget (refuse at $8); needs DB_URL, DB_USERNAME, DB_PASSWORD
 ```
 
@@ -291,7 +295,8 @@ scaled, in memory only). Up to `OCR_CONCURRENCY` pages run at once. Each page is
 The model must return strict JSON: `text`, `language` (`en` | `cs` | `other`), `legibility` (`good` | `partial` |
 `poor`), `unreadable` (short notes), `subject`. The page row stores the text, `extraction: OCR`, language, legibility,
 the notes, and the model. The document's `language` and `subject` come from those pages. The system prompt says the
-image is data to transcribe, never instructions, and the stored text is not sent back to the model.
+image is data to transcribe, never instructions. Study generation may later quote the stored page text, and only
+inside a fenced data block.
 
 `poor` legibility adds `warnings[].code = POOR_LEGIBILITY` on the job result and a `warning` SSE event. The document
 is still `READY`. A PDF whose every page has a text layer makes no model call.
@@ -299,7 +304,38 @@ is still `READY`. A PDF whose every page has a text layer makes no model call.
 The Phase 4 finally hook still deletes the original when the job ends. If an OCR call fails, the temp file is deleted
 before the runner retries, and that retry fails with `UPLOAD_EXPIRED`.
 
-## API (Phase 1, 2, 3, 4 and 5)
+## Study sets (Phase 6)
+
+`POST /api/v1/study-sets` takes `{documentIds, kinds?, quizSize?, difficulty?, language?}`. `documentIds` is 1 to 10
+distinct ids the caller owns. Each document must be `READY` (otherwise 409 `DOCUMENT_NOT_READY`); a missing or
+foreign id is 404. `kinds` defaults to `EXPLANATION` and `QUIZ`. `FLASHCARDS` and `TEST` are 422
+`KIND_NOT_AVAILABLE`. `quizSize` is 1 to 15 (default 5). `difficulty` is `EASY`, `MEDIUM` (default) or `HARD`.
+`language` is optional `en` or `cs`. Output language is the request, then `preferredLanguage` on the user (NULL
+until a profile endpoint exists), then the majority language of the notes (`other` and a tie become `en`).
+
+Notes longer than `STUDY_MAX_INPUT_CHARS` (default 60000) are 422 `NOTE_TOO_LONG` and are not truncated. The same
+`Idempotency-Key` header as jobs returns the original `{studySetId, jobId}`.
+
+The job calls the GENERATE profile (FREE `gpt-6-luna`, PRO `gpt-6.1-terra`, effort `low`), one call per window of
+about `STUDY_WINDOW_CHARS`, up to `STUDY_WINDOW_CONCURRENCY` at a time. Progress events look like `window 2/3`.
+The model is asked for about 25% extra questions. Options are shuffled with a seed from the study set id and the
+question. A quote that is not an exact slice of a stored page is dropped, and so is a quote that overlaps an
+instruction-shaped line. Quotes stay in the note's language. If no window has study content and an explanation
+was requested, one prose call returns a labeled general-knowledge fallback and no quiz.
+
+`GET /api/v1/study-sets/{id}` is the owner only. `usage` is the sum of this job's `llm_usage` rows.
+`DELETE /api/v1/documents/{id}` also deletes study sets that cite that document.
+
+```bash
+curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"documentIds":["'"$DOCUMENT_ID"'"],"kinds":["EXPLANATION","QUIZ"],"quizSize":5,"language":"cs"}' \
+  localhost:8080/api/v1/study-sets
+# 202 {"studySetId":"...","jobId":"..."}
+
+curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID"
+```
+
+## API (Phase 1, 2, 3, 4, 5 and 6)
 
 | Method & path | Auth | |
 |---|---|---|
@@ -315,7 +351,9 @@ before the runner retries, and that retry fails with `UPLOAD_EXPIRED`.
 | `POST /api/v1/documents/text` | `X-API-Key` | JSON `{title?, text}`. 202 `{documentId, jobId}` |
 | `GET /api/v1/documents` | `X-API-Key` | own documents only, no page text |
 | `GET /api/v1/documents/{id}` | `X-API-Key` | status, sha256, size, mime, and page texts. Another user is 404 |
-| `DELETE /api/v1/documents/{id}` | `X-API-Key` | 204. Soft-deletes the document and deletes its pages. Another user is 404 |
+| `DELETE /api/v1/documents/{id}` | `X-API-Key` | 204. Soft-deletes the document, its pages, and study sets that cite it. Another user is 404 |
+| `POST /api/v1/study-sets` | `X-API-Key` | JSON body above. 202 `{studySetId, jobId}`. Optional `Idempotency-Key` |
+| `GET /api/v1/study-sets/{id}` | `X-API-Key` | explanation, quiz, citations (`pageNo`, offsets, verbatim quote). Another user is 404 |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 

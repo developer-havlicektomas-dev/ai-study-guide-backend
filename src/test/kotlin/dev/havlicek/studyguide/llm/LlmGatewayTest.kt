@@ -6,6 +6,7 @@ import com.openai.errors.OpenAIIoException
 import com.openai.models.responses.ResponseUsage
 import dev.havlicek.studyguide.api.ApiException
 import dev.havlicek.studyguide.api.ErrorCode
+import dev.havlicek.studyguide.usage.JobUsage
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import dev.havlicek.studyguide.usage.NewLlmUsage
 import dev.havlicek.studyguide.usage.UsageSummary
@@ -169,6 +170,16 @@ internal class RecordingStore : LlmUsageStore {
     override fun devEvalCostUsd() = rows.filter { it.environment == LlmEnvironment.DEV || it.environment == LlmEnvironment.EVAL }
         .fold(BigDecimal.ZERO) { acc, row -> acc + row.costUsd }
     override fun summary(userId: UUID, from: Instant, to: Instant) = UsageSummary()
+    override fun forJob(jobId: UUID): JobUsage {
+        val matched = rows.filter { it.jobId == jobId }
+        return JobUsage(
+            calls = matched.size,
+            inputTokens = matched.sumOf { it.inputTokens.toLong() },
+            outputTokens = matched.sumOf { it.outputTokens.toLong() },
+            costUsd = matched.fold(BigDecimal.ZERO.setScale(6)) { acc, row -> acc + row.costUsd },
+            latencyMs = matched.sumOf { it.latencyMs.toLong() },
+        )
+    }
 }
 
 class ScriptedChatModel(var next: (Prompt) -> ChatResponse) : ChatModel {

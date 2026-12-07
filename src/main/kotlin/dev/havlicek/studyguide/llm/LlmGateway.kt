@@ -205,8 +205,9 @@ class LlmGateway(
     /**
      * One OCR page. The profile is the OCR row for [OcrPageRequest.plan] (reasoning effort none).
      * The image is sent at `detail: high`. The system prompt is [OcrPrompts]: the picture is data
-     * to transcribe, never instructions, and the text that comes back is not fed into another call.
-     * The ledger row is written here, including when the call fails (tokens 0) or the JSON does not match.
+     * to transcribe, never instructions. The transcription is stored as data; a later study prompt
+     * may quote it only inside a fenced block. The ledger row is written here, including when the
+     * call fails (tokens 0) or the JSON does not match.
      */
     fun ocrPage(request: OcrPageRequest): StructuredLlmResult<OcrPageReading> {
         require(request.image.isNotEmpty()) { "image is required" }
