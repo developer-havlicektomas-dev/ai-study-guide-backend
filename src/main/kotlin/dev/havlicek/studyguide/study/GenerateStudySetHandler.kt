@@ -1,5 +1,6 @@
 package dev.havlicek.studyguide.study
 
+import com.openai.errors.OpenAIServiceException
 import dev.havlicek.studyguide.intake.DocumentStatus
 import dev.havlicek.studyguide.intake.DocumentStore
 import dev.havlicek.studyguide.jobs.JobCancelledException
@@ -26,7 +27,20 @@ class GenerateStudySetHandler(
 
     override val types = setOf(JobType.GENERATE_STUDY_SET)
 
-    override fun handle(ctx: JobContext): JsonNode {
+    override fun handle(ctx: JobContext): JsonNode = try {
+        generate(ctx)
+    } catch (e: JobCancelledException) {
+        throw e
+    } catch (e: JobPermanentException) {
+        throw e
+    } catch (e: Exception) {
+        if (!isPermanentProviderRejection(e)) throw e
+        // A 400 is the request, not a blip. Retrying it spends the same call again.
+        log.warn("study job {} rejected by the provider (HTTP 400); not retrying", ctx.jobId)
+        throw JobPermanentException("The AI provider rejected the study request", "LLM_BAD_RESPONSE")
+    }
+
+    private fun generate(ctx: JobContext): JsonNode {
         val id = studySetId(ctx)
         val existing = sets.findForUser(ctx.userId, id) ?: throw JobPermanentException("Study set not found", "NOT_FOUND")
         if (existing.status == "READY" && existing.answerType != null) return result(existing)
@@ -103,4 +117,13 @@ class GenerateStudySetHandler(
         put("requested", generation.validation.requested)
         put("droppedCount", generation.validation.droppedCount)
     }
+}
+
+/**
+ * OpenAI 400 `invalid_request_error` (including `invalid_json_schema`) is deterministic.
+ * The job should fail on the first attempt. The ledger row is already written by the gateway.
+ */
+internal fun isPermanentProviderRejection(error: Throwable): Boolean {
+    val chain = generateSequence(error) { current -> current.cause?.takeIf { it !== current } }.take(12)
+    return chain.any { it is OpenAIServiceException && it.statusCode() == 400 }
 }

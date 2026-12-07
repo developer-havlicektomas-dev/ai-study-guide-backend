@@ -293,27 +293,23 @@ class StudySetApiTest(
     }
 
     private fun draft(quote: String, questions: Int, distinct: Int = 0): String {
-        val draft = StudyDraft().apply {
-            sufficient = true
-            title = "Chloroplasts"
-            overview = "Chloroplasts capture light."
-            keyConcepts = listOf(DraftConcept().apply {
-                term = "Chloroplast"
-                definition = "Captures light."
-                chunkId = "D1-P1-C1"
-                this.quote = quote
-            })
+        val draft = StudyDraft(
+            sufficient = true,
+            insufficientReason = "",
+            title = "Chloroplasts",
+            overview = "Chloroplasts capture light.",
+            keyConcepts = listOf(DraftConcept("Chloroplast", "Captures light.", "D1-P1-C1", quote)),
             quiz = (1..questions).map { n ->
-                DraftQuestion().apply {
-                    question = "What does fact $distinct number $n say about light?"
-                    options = listOf("sugar from light", "water only", "oxygen only", "soil only")
-                    correctIndex = 0
-                    explanation = "The note says the plant captures light."
-                    chunkId = "D1-P1-C1"
-                    this.quote = quote
-                }
-            }
-        }
+                DraftQuestion(
+                    question = "What does fact $distinct number $n say about light?",
+                    options = listOf("sugar from light", "water only", "oxygen only", "soil only"),
+                    correctIndex = 0,
+                    explanation = "The note says the plant captures light.",
+                    chunkId = "D1-P1-C1",
+                    quote = quote,
+                )
+            },
+        )
         return json.writeValueAsString(draft)
     }
 

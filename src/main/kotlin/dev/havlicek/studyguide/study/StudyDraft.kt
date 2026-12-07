@@ -1,36 +1,37 @@
 package dev.havlicek.studyguide.study
 
 /**
- * Strict JSON the GENERATE call must return. Mutable beans so a mapper without the Kotlin module
- * can bind them. [toString] keeps the note text and the generated sentences out of logs.
+ * Strict JSON the GENERATE call must return. Non-null constructor parameters with no defaults, so
+ * Spring AI's schema generator lists every property in `required` (OpenAI strict mode rejects a
+ * schema that omits one). [toString] keeps the note text and the generated sentences out of logs.
  */
-class StudyDraft {
-    var sufficient: Boolean = false
-    var insufficientReason: String = ""
-    var title: String = ""
-    var overview: String = ""
-    var keyConcepts: List<DraftConcept> = emptyList()
-    var quiz: List<DraftQuestion> = emptyList()
-
+data class StudyDraft(
+    val sufficient: Boolean,
+    val insufficientReason: String,
+    val title: String,
+    val overview: String,
+    val keyConcepts: List<DraftConcept>,
+    val quiz: List<DraftQuestion>,
+) {
     override fun toString(): String = "StudyDraft(sufficient=$sufficient, concepts=${keyConcepts.size}, quiz=${quiz.size})"
 }
 
-class DraftConcept {
-    var term: String = ""
-    var definition: String = ""
-    var chunkId: String = ""
-    var quote: String = ""
-
+data class DraftConcept(
+    val term: String,
+    val definition: String,
+    val chunkId: String,
+    val quote: String,
+) {
     override fun toString(): String = "DraftConcept(termChars=${term.length}, quoteChars=${quote.length})"
 }
 
-class DraftQuestion {
-    var question: String = ""
-    var options: List<String> = emptyList()
-    var correctIndex: Int = 0
-    var explanation: String = ""
-    var chunkId: String = ""
-    var quote: String = ""
-
+data class DraftQuestion(
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String,
+    val chunkId: String,
+    val quote: String,
+) {
     override fun toString(): String = "DraftQuestion(options=${options.size}, correctIndex=$correctIndex, quoteChars=${quote.length})"
 }

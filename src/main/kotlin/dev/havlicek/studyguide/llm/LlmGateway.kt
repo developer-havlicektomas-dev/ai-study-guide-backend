@@ -340,6 +340,6 @@ class LlmGateway(
             upstream.code,
             upstream.detail,
             headers = upstream.retryAfterSeconds?.let { mapOf(HttpHeaders.RETRY_AFTER to it.toString()) } ?: emptyMap(),
-        )
+        ).also { it.initCause(error) }
     }
 }

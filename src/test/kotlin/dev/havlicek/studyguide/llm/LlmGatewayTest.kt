@@ -1,6 +1,7 @@
 package dev.havlicek.studyguide.llm
 
 import com.openai.core.http.Headers
+import com.openai.errors.BadRequestException
 import com.openai.errors.InternalServerException
 import com.openai.errors.OpenAIIoException
 import com.openai.models.responses.ResponseUsage
@@ -113,6 +114,12 @@ class LlmGatewayTest {
         assertEquals(503, unavailable.code.status.value())
         assertEquals(3, store.rows.size)
         assertTrue(store.rows.all { it.userId == user })
+
+        model.next = { throw BadRequestException.builder().headers(Headers.builder().build()).build() }
+        val rejected = assertFailsWith<ApiException> { gateway.complete(request()) }
+        assertEquals(ErrorCode.LLM_BAD_RESPONSE, rejected.code)
+        assertTrue(generateSequence(rejected as Throwable) { it.cause }.any { it is BadRequestException })
+        assertEquals(4, store.rows.size)
     }
 
     @Test
