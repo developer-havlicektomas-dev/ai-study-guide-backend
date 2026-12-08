@@ -103,7 +103,13 @@ class StudySetStore(
 
     /** False when the row was deleted or is no longer open. Does not overwrite a finished set. */
     fun saveReady(id: UUID, userId: UUID, generation: StudyGeneration): Boolean {
-        val content = StoredContent(generation.title, generation.explanation, generation.quiz)
+        val content = StoredContent(
+            title = generation.title,
+            explanation = generation.explanation,
+            quiz = generation.quiz,
+            flashcards = generation.flashcards,
+            test = generation.test,
+        )
         val now = clock.instant().toOffset()
         return jdbc.sql(
             """

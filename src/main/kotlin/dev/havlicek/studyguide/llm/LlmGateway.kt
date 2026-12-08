@@ -271,17 +271,21 @@ class LlmGateway(
     }
 
     /**
-     * Cold stream. The guard runs before the flux is returned, so a refusal still becomes a [ApiException] on the
-     * caller thread. The ledger row is written when the stream terminates; token counts come from the last chunk that
-     * reported any, and a failed stream is stored as zeros. Streaming observations are not recorded by the handler
-     * (their usage is finalized later), so this is the one writer for a stream.
+     * Cold stream. The guard runs before the flux is returned, so a refusal still becomes an [ApiException] on the
+     * caller thread and nothing is subscribed. The ledger row is written when the stream terminates, including
+     * cancel: token counts come from the last chunk that reported any, and a failed stream is stored as zeros.
+     * A cancel keeps whatever usage was already seen.
+     *
+     * The ticket is not stored in [CallTicketHolder]. [LlmUsageObservationHandler] ignores streaming observations
+     * (usage is finalized after that observation stops), and `doFinally` can run on a different thread than the
+     * subscriber. A ThreadLocal set on subscribe and cleared in `doFinally` would stick on the caller and could
+     * clear a different call's ticket on the reactor thread.
      */
     fun stream(request: LlmRequest): Flux<ChatResponse> {
         val profile = begin(request)
         val prompt = prompt(request, profile)
         return Flux.defer {
             val ticket = ticket(request, profile)
-            CallTicketHolder.set(ticket)
             chatModel.stream(prompt)
                 .doOnNext { response ->
                     val tokens = response.metadata.usage.toTokens()
@@ -289,10 +293,7 @@ class LlmGateway(
                 }
                 .doOnError { ticket.usage = TokenUsage() }
                 .onErrorMap { error -> if (error is Exception) mapUpstream(error) else error }
-                .doFinally {
-                    CallTicketHolder.clear()
-                    recorder.recordOnce(ticket)
-                }
+                .doFinally { recorder.recordOnce(ticket) }
         }
     }
 

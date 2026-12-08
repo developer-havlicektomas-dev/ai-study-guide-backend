@@ -51,6 +51,51 @@ class StrictJsonSchemaTest {
     }
 
     @Test
+    fun `flashcard and test schemas require every property at every object`() {
+        val cards = json.readTree(BeanOutputConverter(FlashcardDraft::class.java).jsonSchema)
+        assertStrictObjects(cards)
+        assertEquals(setOf("sufficient", "insufficientReason", "title", "cards"), requiredKeys(cards))
+        assertEquals(setOf("front", "back", "chunkId", "quote"), requiredKeys(objectSchema(cards, "cards")))
+
+        val test = json.readTree(BeanOutputConverter(TestDraft::class.java).jsonSchema)
+        assertStrictObjects(test)
+        assertEquals(setOf("sufficient", "insufficientReason", "title", "mcq", "trueFalse", "shortAnswer"), requiredKeys(test))
+        assertEquals(
+            setOf("question", "options", "correctIndex", "explanation", "chunkId", "quote"),
+            requiredKeys(objectSchema(test, "mcq")),
+        )
+        assertEquals(
+            setOf("question", "correct", "explanation", "chunkId", "quote"),
+            requiredKeys(objectSchema(test, "trueFalse")),
+        )
+        assertEquals(
+            setOf("question", "modelAnswer", "rubric", "chunkId", "quote"),
+            requiredKeys(objectSchema(test, "shortAnswer")),
+        )
+    }
+
+    @Test
+    fun `true false and short answer json binds through the structured-output converter`() {
+        val raw = """
+            {"sufficient":true,"insufficientReason":"","title":"Cells",
+             "mcq":[{"question":"What do they produce?","options":["ATP","water","soil","air"],"correctIndex":0,
+                     "explanation":"The note says ATP.","chunkId":"D1-P1-C1","quote":"produce ATP"}],
+             "trueFalse":[{"question":"Mitochondria produce ATP.","correct":true,"explanation":"The note says so.",
+                           "chunkId":"D1-P1-C1","quote":"produce ATP"}],
+             "shortAnswer":[{"question":"What do mitochondria produce?","modelAnswer":"ATP",
+                             "rubric":["ATP","energy"],"chunkId":"D1-P1-C1","quote":"produce ATP"}]}
+        """.trimIndent()
+        val draft = BeanOutputConverter(TestDraft::class.java).convert(raw)
+        assertEquals(true, draft.sufficient)
+        assertEquals(0, draft.mcq.single().correctIndex)
+        assertEquals(true, draft.trueFalse.single().correct)
+        assertEquals("Mitochondria produce ATP.", draft.trueFalse.single().question)
+        assertEquals("ATP", draft.shortAnswer.single().modelAnswer)
+        assertEquals(listOf("ATP", "energy"), draft.shortAnswer.single().rubric)
+        assertTrue(!draft.toString().contains("ATP"))
+    }
+
+    @Test
     fun `other structured schemas require every property too`() {
         assertStrictObjects(json.readTree(BeanOutputConverter(OcrPageReading::class.java).jsonSchema))
         assertStrictObjects(json.readTree(BeanOutputConverter(ImageReading::class.java).jsonSchema))

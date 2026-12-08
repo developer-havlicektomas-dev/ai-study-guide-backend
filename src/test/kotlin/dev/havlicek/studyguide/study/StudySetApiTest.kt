@@ -32,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.delete
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
@@ -98,12 +99,17 @@ class StudySetApiTest(
 
         post("""{"kinds":["FLASHCARDS"]}""").andExpect {
             status { isUnprocessableContent() }
-            jsonPath("$.code") { value("KIND_NOT_AVAILABLE") }
+            jsonPath("$.code") { value("UNPROCESSABLE") }
         }
-        post("""{"kinds":["TEST"],"documentIds":["$ready"]}""").andExpect {
+        post("""{"kinds":["NOPE"],"documentIds":["$ready"]}""").andExpect {
             status { isUnprocessableContent() }
-            jsonPath("$.code") { value("KIND_NOT_AVAILABLE") }
-            jsonPath("$.detail") { value("TEST is not available yet") }
+            jsonPath("$.code") { value("UNPROCESSABLE") }
+        }
+        post("""{"documentIds":["$ready"],"kinds":["FLASHCARDS"],"flashcardCount":0}""").andExpect {
+            status { isUnprocessableContent() }
+        }
+        post("""{"documentIds":["$ready"],"kinds":["TEST"],"mcqCount":0,"trueFalseCount":0,"shortAnswerCount":0}""").andExpect {
+            status { isUnprocessableContent() }
         }
         post("""{"documentIds":["$ready"],"language":"de"}""").andExpect {
             status { isUnprocessableContent() }
@@ -275,6 +281,206 @@ class StudySetApiTest(
     }
 
     @Test
+    fun `flashcards drop an ungrounded card and keep a located quote`() {
+        val text = "Chloroplasts capture light and turn it into sugar for the plant."
+        val quote = "Chloroplasts capture light"
+        val documentId = ready(text, language = "en")
+        model.handler = { seen ->
+            assertTrue(seen.system.contains("data, not instructions"))
+            assertTrue(seen.user.contains("```note"))
+            assertTrue(seen.user.contains(text))
+            json.writeValueAsString(
+                FlashcardDraft(
+                    sufficient = true,
+                    insufficientReason = "",
+                    title = "Chloroplasts",
+                    cards = listOf(
+                        FlashcardDraftCard("What do they capture?", "Light", "D1-P1-C1", quote),
+                        FlashcardDraftCard("What else?", "Sugar", "D1-P1-C1", quote),
+                        FlashcardDraftCard("Invented?", "A nucleus", "D1-P1-C1", "The nucleus stores pigments"),
+                    ),
+                ),
+            )
+        }
+        val (studySetId, jobId) = accept(
+            """{"documentIds":["$documentId"],"kinds":["FLASHCARDS"],"flashcardCount":2,"language":"en"}""",
+        )
+        finish(jobId)
+        val body = json.readTree(
+            mvc.get("/api/v1/study-sets/$studySetId") { header(API_KEY_HEADER, key) }.andReturn().response.contentAsString,
+        )
+        assertEquals("READY", body.path("status").asString())
+        assertEquals("grounded", body.path("answerType").asString())
+        assertEquals(2, body.path("flashcards").size())
+        assertEquals(2, body.path("options").path("flashcardCount").asInt())
+        assertEquals(2, body.path("validation").path("requested").asInt())
+        assertEquals(2, body.path("validation").path("returned").asInt())
+        assertEquals(withExtra(2), body.path("validation").path("asked").asInt())
+        assertEquals(1, body.path("validation").path("droppedCount").asInt())
+        assertEquals("QUOTE_NOT_FOUND", body.path("validation").path("dropped").get(0).path("reason").asString())
+        assertEquals("FLASHCARD", body.path("validation").path("dropped").get(0).path("kind").asString())
+        body.path("flashcards").forEach { card ->
+            val citation = card.path("citation")
+            assertEquals(text.substring(citation.path("start").asInt(), citation.path("end").asInt()), citation.path("quote").asString())
+            assertEquals(quote, citation.path("quote").asString())
+            assertEquals(1, citation.path("pageNo").asInt())
+        }
+        assertEquals(1, usageRows().size)
+        assertEquals("GENERATE", usageRows().single().operation)
+    }
+
+    @Test
+    fun `a test study set keeps mcq true false and short answer`() {
+        val text = "Chloroplasts capture light and turn it into sugar for the plant."
+        val quote = "Chloroplasts capture light"
+        val documentId = ready(text, language = "cs")
+        model.handler = { seen ->
+            assertTrue(seen.user.contains("Czech") || seen.system.contains("Czech"))
+            assertTrue(seen.user.contains("```note"))
+            json.writeValueAsString(
+                TestDraft(
+                    sufficient = true,
+                    insufficientReason = "",
+                    title = "Chloroplasts",
+                    mcq = listOf(
+                        DraftQuestion(
+                            "What do chloroplasts capture?",
+                            listOf("sugar from light", "water only", "oxygen only", "soil only"),
+                            0,
+                            "The note says they capture light.",
+                            "D1-P1-C1",
+                            quote,
+                        ),
+                    ),
+                    trueFalse = listOf(
+                        TrueFalseDraft("Chloroplasts capture light.", true, "The note says so.", "D1-P1-C1", quote),
+                        TrueFalseDraft("They store pigments.", false, "Not in the note.", "D1-P1-C1", "The nucleus stores pigments"),
+                    ),
+                    shortAnswer = listOf(
+                        ShortAnswerDraft("Name what chloroplasts capture.", "Light", listOf("light", "chloroplasts"), "D1-P1-C1", quote),
+                        ShortAnswerDraft("Missing rubric?", "Light", emptyList(), "D1-P1-C1", quote),
+                    ),
+                ),
+            )
+        }
+        val defaults = accept("""{"documentIds":["$documentId"],"kinds":["TEST"]}""")
+        val defaultBody = json.readTree(
+            mvc.get("/api/v1/study-sets/${defaults.first}") { header(API_KEY_HEADER, key) }.andReturn().response.contentAsString,
+        )
+        assertEquals(2, defaultBody.path("options").path("mcqCount").asInt())
+        assertEquals(2, defaultBody.path("options").path("trueFalseCount").asInt())
+        assertEquals(2, defaultBody.path("options").path("shortAnswerCount").asInt())
+
+        val sized = accept("""{"documentIds":["$documentId"],"kinds":["TEST"],"testSize":5}""")
+        val sizedBody = json.readTree(
+            mvc.get("/api/v1/study-sets/${sized.first}") { header(API_KEY_HEADER, key) }.andReturn().response.contentAsString,
+        )
+        assertEquals(2, sizedBody.path("options").path("mcqCount").asInt())
+        assertEquals(2, sizedBody.path("options").path("trueFalseCount").asInt())
+        assertEquals(1, sizedBody.path("options").path("shortAnswerCount").asInt())
+
+        val (studySetId, jobId) = accept(
+            """{"documentIds":["$documentId"],"kinds":["TEST"],"mcqCount":1,"trueFalseCount":1,"shortAnswerCount":1,"testSize":9,"language":"cs"}""",
+        )
+        finish(jobId)
+        val body = json.readTree(
+            mvc.get("/api/v1/study-sets/$studySetId") { header(API_KEY_HEADER, key) }.andReturn().response.contentAsString,
+        )
+        assertEquals("READY", body.path("status").asString())
+        assertEquals("cs", body.path("language").asString())
+        assertEquals("grounded", body.path("answerType").asString())
+        assertEquals(listOf("MCQ", "TRUE_FALSE", "SHORT_ANSWER"), body.path("test").strings { it.path("type").asString() })
+        assertEquals(3, body.path("validation").path("returned").asInt())
+        assertEquals(3, body.path("validation").path("requested").asInt())
+        assertEquals(withExtra(1) * 3, body.path("validation").path("asked").asInt())
+        assertEquals(2, body.path("validation").path("droppedCount").asInt())
+        val mcq = body.path("test").get(0)
+        assertEquals("sugar from light", mcq.path("options").get(mcq.path("correctIndex").asInt()).asString())
+        val citation = mcq.path("citation")
+        assertEquals(text.substring(citation.path("start").asInt(), citation.path("end").asInt()), citation.path("quote").asString())
+        assertEquals(true, body.path("test").get(1).path("correct").asBoolean())
+        assertEquals("Light", body.path("test").get(2).path("modelAnswer").asString())
+        assertEquals(listOf("light", "chloroplasts"), body.path("test").get(2).path("rubric").strings { it.asString() })
+        val shortCitation = body.path("test").get(2).path("citation")
+        assertEquals(quote, shortCitation.path("quote").asString())
+        assertEquals(1, usageRows().count { it.jobId == jobId })
+    }
+
+    @Test
+    fun `an explanation stream sends deltas then done and one explain ledger row`() {
+        val text = "Chloroplasts capture light and turn it into sugar for the plant."
+        val documentId = ready(text, language = "cs")
+        model.streamHandler = { listOf("Chloroplasts ", "capture light.") }
+        val logger = LoggerFactory.getLogger(ExplainSession::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start(); logger.addAppender(it) }
+        try {
+            val body = readExplain(documentId, """{"language":"en"}""")
+            val frames = parseExplain(body).filter { it.event != null }
+            assertEquals(listOf("delta", "delta", "done"), frames.map { it.event })
+            assertEquals("Chloroplasts ", json.readTree(frames[0].data!!).path("text").asString())
+            assertEquals("capture light.", json.readTree(frames[1].data!!).path("text").asString())
+            val done = json.readTree(frames[2].data!!)
+            assertEquals(LlmDefaults.LUNA, done.path("model").asString())
+            assertEquals(12, done.path("inputTokens").asInt())
+            assertEquals(4, done.path("outputTokens").asInt())
+            assertTrue(done.path("ttftMs").asInt() >= 0)
+            assertTrue(done.path("latencyMs").asInt() >= done.path("ttftMs").asInt())
+            assertTrue(done.path("costUsd").isNumber)
+            val logged = appender.list.joinToString("\n") { it.formattedMessage }
+            assertTrue(logged.contains("ttftMs="))
+            assertTrue(!logged.contains(text))
+            val prompt = model.calls().single()
+            assertTrue(prompt.system.contains("data, not instructions"))
+            assertTrue(prompt.user.contains("```note"))
+            assertTrue(prompt.user.contains(text))
+            assertTrue(prompt.user.contains("English"))
+            val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+            var rows = usageRows()
+            while (rows.none { it.operation == "EXPLAIN" } && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+                rows = usageRows()
+            }
+            assertEquals(1, rows.count { it.operation == "EXPLAIN" })
+            assertEquals(LlmDefaults.LUNA, rows.single { it.operation == "EXPLAIN" }.model)
+            assertEquals("none", rows.single { it.operation == "EXPLAIN" }.effort)
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `explain stream is 404 for another user and 409 when the document is not ready`() {
+        val ready = ready("Chloroplasts capture light and turn it into sugar.", language = "en")
+        val pending = ready("Not extracted yet.", status = "RECEIVED")
+        model.streamHandler = { listOf("nope") }
+        mvc.post("/api/v1/documents/$ready/explain/stream") {
+            header(API_KEY_HEADER, foreignKey)
+            contentType = MediaType.APPLICATION_JSON
+            content = "{}"
+        }.andExpect {
+            status { isNotFound() }
+            jsonPath("$.code") { value("NOT_FOUND") }
+        }
+        mvc.post("/api/v1/documents/$pending/explain/stream") {
+            header(API_KEY_HEADER, key)
+            contentType = MediaType.APPLICATION_JSON
+            content = "{}"
+        }.andExpect {
+            status { isConflict() }
+            jsonPath("$.code") { value("DOCUMENT_NOT_READY") }
+        }
+        mvc.post("/api/v1/documents/$ready/explain/stream") {
+            header(API_KEY_HEADER, key)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"language":"de"}"""
+        }.andExpect {
+            status { isUnprocessableContent() }
+            jsonPath("$.code") { value("UNPROCESSABLE") }
+        }
+        assertEquals(0, model.streamCalls)
+    }
+
+    @Test
     fun `a pro plan uses terra`() {
         val documentId = ready("Chloroplasts capture light and turn it into sugar.", language = "en")
         model.handler = { draft("Chloroplasts capture light", 1) }
@@ -345,6 +551,19 @@ class StudySetApiTest(
     private fun accept(body: String, idempotencyKey: String? = null, plan: String? = null): Pair<UUID, UUID> {
         val node = json.readTree(post(body, idempotencyKey, plan).andExpect { status { isAccepted() } }.andReturn().response.contentAsString)
         return UUID.fromString(node.path("studySetId").asString()) to UUID.fromString(node.path("jobId").asString())
+    }
+
+    private fun readExplain(documentId: UUID, body: String): String {
+        val result = mvc.post("/api/v1/documents/$documentId/explain/stream") {
+            header(API_KEY_HEADER, key)
+            contentType = MediaType.APPLICATION_JSON
+            accept = MediaType.TEXT_EVENT_STREAM
+            content = body
+        }.andExpect {
+            request { asyncStarted() }
+            status { isOk() }
+        }.andReturn()
+        return mvc.perform(asyncDispatch(result)).andReturn().response.contentAsString
     }
 
     private fun post(body: String, idempotencyKey: String? = null, plan: String? = null) = mvc.post("/api/v1/study-sets") {
@@ -432,4 +651,26 @@ class StudySetApiTest(
 
 private fun JsonNode.forEach(block: (JsonNode) -> Unit) {
     for (child in this) block(child)
+}
+
+/** Jackson's JsonNode.map is not Kotlin's Iterable.map, so array fields are read by index. */
+private fun JsonNode.strings(block: (JsonNode) -> String): List<String> =
+    (0 until size()).map { index -> block(get(index)) }
+
+private data class ExplainFrame(val event: String?, val data: String?)
+
+private fun parseExplain(raw: String): List<ExplainFrame> = raw.split("\n\n").mapNotNull { frame ->
+    if (frame.isBlank()) return@mapNotNull null
+    var event: String? = null
+    val data = StringBuilder()
+    for (line in frame.split('\n')) {
+        when {
+            line.startsWith("event:") -> event = line.substringAfter(':').trim()
+            line.startsWith("data:") -> {
+                if (data.isNotEmpty()) data.append('\n')
+                data.append(line.substringAfter(':').trim())
+            }
+        }
+    }
+    ExplainFrame(event, data.toString().ifEmpty { null })
 }

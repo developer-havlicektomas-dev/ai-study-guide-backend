@@ -30,6 +30,12 @@ data class CreateStudySetRequest(
     val quizSize: Int? = null,
     val difficulty: String? = null,
     val language: String? = null,
+    val flashcardCount: Int? = null,
+    /** Total TEST questions when per-type counts are omitted. Split across MCQ, true/false and short answer. */
+    val testSize: Int? = null,
+    val mcqCount: Int? = null,
+    val trueFalseCount: Int? = null,
+    val shortAnswerCount: Int? = null,
 )
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -54,6 +60,8 @@ data class StudySetView(
     val title: String? = null,
     val explanation: ExplanationView? = null,
     val quiz: List<QuizView>? = null,
+    val flashcards: List<FlashcardView>? = null,
+    val test: List<TestQuestionView>? = null,
     val validation: ValidationView? = null,
     val model: String? = null,
     val effort: String? = null,
@@ -107,7 +115,15 @@ class StudySetService(
         val user = users.findActive(userId) ?: throw ApiException(ErrorCode.UNAUTHENTICATED, "User no longer exists")
         val (language, source) = StudyLanguage.resolve(parsed.language, user.preferredLanguage, loaded.languages)
         val id = UUID.randomUUID()
-        val options = StudyOptionsView(parsed.quizSize, parsed.difficulty, language)
+        val options = StudyOptionsView(
+            quizSize = parsed.quizSize,
+            difficulty = parsed.difficulty,
+            language = language,
+            flashcardCount = parsed.flashcardCount,
+            mcqCount = parsed.testCounts.mcq,
+            trueFalseCount = parsed.testCounts.trueFalse,
+            shortAnswerCount = parsed.testCounts.shortAnswer,
+        )
         val inserted = store.insert(
             NewStudySet(
                 id = id,
@@ -175,21 +191,56 @@ class StudySetService(
         if (ids.isEmpty() || ids.size > MAX_DOCUMENTS || ids.distinct().size != ids.size) {
             throw unprocessable("documentIds must contain 1 to $MAX_DOCUMENTS distinct ids")
         }
-        return ParsedRequest(ids, kinds, quizSize, difficulty, language)
+        val flashcardCount = flashcardCount(body, kinds)
+        val testCounts = testCounts(body, kinds)
+        return ParsedRequest(ids, kinds, quizSize, difficulty, language, flashcardCount, testCounts)
     }
 
     private fun parseKinds(raw: List<String>?): List<String> {
         if (raw.isNullOrEmpty()) return listOf(StudyKind.EXPLANATION.name, StudyKind.QUIZ.name)
+        val known = StudyKind.entries.map { it.name }.toSet()
         val kinds = mutableListOf<String>()
         for (item in raw) {
-            when (val name = item.trim().uppercase()) {
-                StudyKind.EXPLANATION.name, StudyKind.QUIZ.name -> if (name !in kinds) kinds += name
-                "FLASHCARDS" -> throw ApiException(ErrorCode.KIND_NOT_AVAILABLE, "FLASHCARDS is not available yet")
-                "TEST" -> throw ApiException(ErrorCode.KIND_NOT_AVAILABLE, "TEST is not available yet")
-                else -> throw unprocessable("kinds must be EXPLANATION or QUIZ")
-            }
+            val name = item.trim().uppercase()
+            if (name !in known) throw unprocessable("kinds must be EXPLANATION, QUIZ, FLASHCARDS or TEST")
+            if (name !in kinds) kinds += name
         }
         return kinds.ifEmpty { listOf(StudyKind.EXPLANATION.name, StudyKind.QUIZ.name) }
+    }
+
+    private fun flashcardCount(body: CreateStudySetRequest, kinds: List<String>): Int {
+        val count = body.flashcardCount
+        if (count != null && count !in 1..MAX_FLASHCARDS) {
+            throw unprocessable("flashcardCount must be from 1 to $MAX_FLASHCARDS")
+        }
+        if (StudyKind.FLASHCARDS.name !in kinds) return 0
+        return count ?: DEFAULT_FLASHCARDS
+    }
+
+    /**
+     * Per-type counts win over [CreateStudySetRequest.testSize]. When neither is set, a TEST is
+     * [DEFAULT_TEST_SIZE] questions split across MCQ, true/false and short answer.
+     */
+    private fun testCounts(body: CreateStudySetRequest, kinds: List<String>): TestCounts {
+        val mcq = count(body.mcqCount, "mcqCount")
+        val trueFalse = count(body.trueFalseCount, "trueFalseCount")
+        val shortAnswer = count(body.shortAnswerCount, "shortAnswerCount")
+        val perType = body.mcqCount != null || body.trueFalseCount != null || body.shortAnswerCount != null
+        if (body.testSize != null && body.testSize !in 1..MAX_TEST_SIZE) {
+            throw unprocessable("testSize must be from 1 to $MAX_TEST_SIZE")
+        }
+        if (StudyKind.TEST.name !in kinds) return TestCounts(0, 0, 0)
+        val counts = when {
+            perType -> TestCounts(mcq ?: 0, trueFalse ?: 0, shortAnswer ?: 0)
+            else -> TestCounts.mix(body.testSize ?: DEFAULT_TEST_SIZE)
+        }
+        if (counts.total !in 1..MAX_TEST_SIZE) throw unprocessable("a test needs 1 to $MAX_TEST_SIZE questions")
+        return counts
+    }
+
+    private fun count(value: Int?, name: String): Int? {
+        if (value != null && value !in 0..MAX_PER_TYPE) throw unprocessable("$name must be from 0 to $MAX_PER_TYPE")
+        return value
     }
 
     private fun accepted(row: StudySetRecord): AcceptedStudySet {
@@ -207,12 +258,19 @@ class StudySetService(
         val quizSize: Int,
         val difficulty: String,
         val language: String?,
+        val flashcardCount: Int,
+        val testCounts: TestCounts,
     )
 
     companion object {
         const val MAX_DOCUMENTS = 10
         const val MAX_QUIZ_SIZE = 15
         const val DEFAULT_QUIZ_SIZE = 5
+        const val MAX_FLASHCARDS = 20
+        const val DEFAULT_FLASHCARDS = 8
+        const val MAX_PER_TYPE = 10
+        const val MAX_TEST_SIZE = 15
+        const val DEFAULT_TEST_SIZE = 6
         const val DEFAULT_DIFFICULTY = "MEDIUM"
         val DIFFICULTIES = setOf("EASY", "MEDIUM", "HARD")
         val LANGUAGES = setOf("en", "cs")
@@ -231,6 +289,8 @@ private fun StudySetRecord.toView(usage: JobUsage) = StudySetView(
     title = content?.title,
     explanation = content?.explanation,
     quiz = content?.quiz,
+    flashcards = content?.flashcards,
+    test = content?.test,
     validation = validation,
     model = model,
     effort = effort,

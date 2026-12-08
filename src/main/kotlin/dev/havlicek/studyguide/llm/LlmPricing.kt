@@ -10,7 +10,7 @@ import java.time.Duration
 enum class Plan { FREE, PRO }
 
 /** What the model is being asked to do. The routing table is job × plan. */
-enum class LlmJob { OCR, GENERATE, GRADE, ASK, EMBED }
+enum class LlmJob { OCR, GENERATE, GRADE, ASK, EMBED, EXPLAIN }
 
 /** Where this process books its calls. DEV and EVAL share one spend ceiling. */
 enum class LlmEnvironment { DEV, EVAL, PROD }
@@ -59,6 +59,8 @@ object LlmDefaults {
             LlmJob.GENERATE -> ModelProfile(model, "low", 8192, Duration.ofSeconds(180))
             LlmJob.GRADE -> ModelProfile(model, "none", 2048, Duration.ofSeconds(60))
             LlmJob.ASK -> ModelProfile(model, "low", 2048, Duration.ofSeconds(90))
+            // Effort none so the first token is not held back by reasoning. The live check expects TTFT under 2s.
+            LlmJob.EXPLAIN -> ModelProfile(model, "none", 1024, Duration.ofSeconds(90))
             LlmJob.EMBED -> ModelProfile(model, null, null, Duration.ofSeconds(30))
         }
     }

@@ -72,5 +72,9 @@ class StudyGuideApplicationTests(
         assertEquals(LlmDefaults.TERRA, profiles.resolve(LlmJob.ASK, Plan.PRO).model)
         assertEquals("low", profiles.resolve(LlmJob.ASK, Plan.PRO).effort)
         assertEquals(LlmDefaults.EMBEDDING, profiles.resolve(LlmJob.EMBED, Plan.PRO).model)
+        assertEquals(LlmDefaults.LUNA, profiles.resolve(LlmJob.EXPLAIN, Plan.FREE).model)
+        assertEquals("none", profiles.resolve(LlmJob.EXPLAIN, Plan.FREE).effort)
+        assertEquals(1024, profiles.resolve(LlmJob.EXPLAIN, Plan.FREE).maxOutputTokens)
+        assertEquals(LlmDefaults.TERRA, profiles.resolve(LlmJob.EXPLAIN, Plan.PRO).model)
     }
 }
