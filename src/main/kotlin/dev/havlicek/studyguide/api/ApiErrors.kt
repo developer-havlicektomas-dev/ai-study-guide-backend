@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.io.InterruptedIOException
 import java.net.URI
@@ -26,7 +28,8 @@ import java.util.concurrent.TimeoutException
 /**
  * Every error the API returns: a stable machine-readable `code` (RFC 9457 ProblemDetail extension member) plus the
  * HTTP status. Clients switch on `code`, never on `detail` (human text, may change and will be localized en/cs).
- * Ported from the learning project (F10); codes for later phases (plan limits, quotas, budgets) are added with them.
+ * Ported from the learning project (F10). Budget codes (Phase 2) are distinct so clients can tell a kill
+ * switch from a daily cap, a monthly cap and the dev/eval budget.
  */
 enum class ErrorCode(val status: HttpStatus, val title: String) {
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Request validation failed"),
@@ -35,8 +38,19 @@ enum class ErrorCode(val status: HttpStatus, val title: String) {
     FORBIDDEN(HttpStatus.FORBIDDEN, "Forbidden"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
     CONFLICT(HttpStatus.CONFLICT, "Conflict"),
+    DOCUMENT_NOT_READY(HttpStatus.CONFLICT, "Document is not ready"),
+    KIND_NOT_AVAILABLE(HttpStatus.UNPROCESSABLE_CONTENT, "Study kind is not available yet"),
+    NOTE_TOO_LONG(HttpStatus.UNPROCESSABLE_CONTENT, "Note is too long"),
+    UNPROCESSABLE(HttpStatus.UNPROCESSABLE_CONTENT, "The request cannot be processed"),
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "Request body too large"),
+    UNSUPPORTED_MEDIA(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+    TOO_MANY_PAGES(HttpStatus.UNPROCESSABLE_CONTENT, "Too many pages"),
+    TOO_MANY_FILES(HttpStatus.UNPROCESSABLE_CONTENT, "Too many files"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Too many requests"),
+    LLM_DISABLED(HttpStatus.SERVICE_UNAVAILABLE, "LLM features are switched off"),
+    GLOBAL_DAILY_CAP_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Daily LLM spend cap reached"),
+    MONTHLY_CAP_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Monthly LLM budget used up"),
+    DEV_BUDGET_REACHED(HttpStatus.SERVICE_UNAVAILABLE, "Dev and eval LLM budget reached"),
     LLM_RATE_LIMITED(HttpStatus.SERVICE_UNAVAILABLE, "The AI provider is rate limiting us"),
     LLM_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The AI provider is unavailable"),
     LLM_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "The AI provider did not answer in time"),
@@ -105,6 +119,18 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     @ExceptionHandler(ApiException::class)
     fun api(e: ApiException): ResponseEntity<ProblemDetail> = respond(e.code.problem(e.message, e.properties), e.headers)
 
+    /** Malformed multipart. The size ceiling is [handleMaxUploadSizeExceededException], which the base class already owns. */
+    @ExceptionHandler(MultipartException::class)
+    fun multipart(@Suppress("UNUSED_PARAMETER") e: MultipartException): ResponseEntity<ProblemDetail> =
+        respond(ErrorCode.INVALID_REQUEST.problem("Could not read the upload"))
+
+    /** Servlet ceiling above the plan limit. The plan limit itself is enforced while the file is copied. */
+    override fun handleMaxUploadSizeExceededException(
+        ex: MaxUploadSizeExceededException, headers: HttpHeaders, status: HttpStatusCode, request: WebRequest,
+    ): ResponseEntity<Any> = handleExceptionInternal(
+        ex, ErrorCode.PAYLOAD_TOO_LARGE.problem("File exceeds the upload limit"), headers, status, request,
+    ) ?: ResponseEntity.status(status).body(ErrorCode.PAYLOAD_TOO_LARGE.problem("File exceeds the upload limit"))
+
     @ExceptionHandler(IllegalArgumentException::class)
     fun badRequest(e: IllegalArgumentException) = respond(ErrorCode.INVALID_REQUEST.problem(e.message))
 
@@ -167,6 +193,8 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
         404 -> ErrorCode.NOT_FOUND
         409 -> ErrorCode.CONFLICT
         413 -> ErrorCode.PAYLOAD_TOO_LARGE
+        415 -> ErrorCode.UNSUPPORTED_MEDIA
+        422 -> ErrorCode.TOO_MANY_PAGES
         429 -> ErrorCode.RATE_LIMITED
         503 -> ErrorCode.LLM_UNAVAILABLE
         else -> if (status.is4xxClientError) ErrorCode.INVALID_REQUEST else ErrorCode.INTERNAL_ERROR

@@ -12,6 +12,12 @@ data class DevUserProperties(
     val apiKey: String? = null,
     val firebaseUid: String = "dev-local",
     val email: String = "dev@localhost",
+    /** POST /api/v1/dev/llm/ping exists only when this is true. */
+    val llmPingEnabled: Boolean = false,
+    /** POST /api/v1/dev/jobs/dummy exists only when this is true. */
+    val dummyJobsEnabled: Boolean = false,
+    /** When true, the X-Plan header (or the ping body's plan) may select FREE or PRO. Off in any shared environment. */
+    val planOverrideEnabled: Boolean = false,
 )
 
 /**

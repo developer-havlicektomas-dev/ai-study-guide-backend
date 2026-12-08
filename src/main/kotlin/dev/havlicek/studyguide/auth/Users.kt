@@ -12,7 +12,7 @@ data class AppUser(
     val id: UUID,
     val firebaseUid: String?,
     val email: String?,
-    val preferredLanguage: String,
+    val preferredLanguage: String?,
     val ageConfirmedAt: Instant?,
     val createdAt: Instant,
 )
