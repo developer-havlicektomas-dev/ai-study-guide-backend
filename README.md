@@ -29,6 +29,10 @@ and a multiple-choice quiz in English or Czech. Every quote is an exact slice of
 sends SSE deltas from the EXPLAIN profile. FLASHCARDS and TEST are study-set kinds. A client that disconnects
 cancels the model call; the ledger row is still written once.
 
+**Phase 8**: attempts and grading. `POST /api/v1/study-sets/{id}/attempts` starts a quiz from the study set's
+MCQ, true/false and short-answer questions. MCQ and true/false are scored in the finish request. Free-text
+answers are one `GRADE_ATTEMPT` job and one GRADE call. The verdict comes from the score, not from the model.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -133,6 +137,8 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `MULTIPART_MAX_FILE_SIZE` | servlet ceiling | default `32MB`. Above the plan limit; the plan limit is enforced while streaming |
 | `MULTIPART_MAX_REQUEST_SIZE` | servlet ceiling | default `600MB`. Also Tomcat's max POST and swallow size |
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
+| `GRADING_CORRECT_AT` | short-answer verdict | default `0.8`. Score at or above this is `CORRECT` |
+| `GRADING_PARTIAL_AT` | short-answer verdict | default `0.4`. At or above this, and below correct-at, is `PARTIALLY_CORRECT` |
 | `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
 
 ## LLM gateway (Phase 2)
@@ -376,7 +382,55 @@ curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
 curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID"
 ```
 
-## API (Phase 1, 2, 3, 4, 5, 6 and 7)
+## Attempts (Phase 8)
+
+`POST /api/v1/study-sets/{id}/attempts` is **201** `{attemptId, questions}` for a study set the caller owns.
+The set must be `READY` (otherwise 409). A set with no quiz and no test questions is 422. Flashcards are not
+questions. Each question is `MCQ` (options, no correct index), `TRUE_FALSE` (the statement only) or
+`SHORT_ANSWER` (the question only). The model answer, the rubric and the explanation stay hidden.
+
+`PUT /api/v1/attempts/{id}/answers/{questionId}` replaces that question's response. MCQ sends
+`{"selectedOptionIndex": 0}`, true/false sends `{"value": true}`, short answer sends `{"text": "..."}`.
+A field that does not match the question type is 422. After finish, the same call is 409.
+
+`POST /api/v1/attempts/{id}/finish` scores every MCQ and true/false question immediately. An unanswered
+question scores 0 and is not sent to the model. When every answer is closed-form, the response is **200**
+and the attempt is `GRADED`. When any short answer has text, the response is **202** `{attemptId, jobId}`
+and one `GRADE_ATTEMPT` job makes a single GRADE call (effort `none`) for all of them. The same
+`Idempotency-Key` returns that 200 or 202 again and does not grade twice. A second finish without the key
+is 409. A retry of the job skips answers that already have `gradedBy`.
+
+The model returns a score from 0 to 1, feedback (1–3 sentences in the study set's language) and
+`missingPoints`. The verdict is computed here: `GRADING_CORRECT_AT` (default 0.8) and above is `CORRECT`,
+`GRADING_PARTIAL_AT` (default 0.4) and above is `PARTIALLY_CORRECT`, otherwise `INCORRECT`. A student answer
+that contradicts the source quote on where the process happens is capped below 0.3. The quote, the model
+answer, the rubric and the student text are data inside a fenced block, not instructions. None of them are
+logged. The call is one `llm_usage` row with operation `GRADE`.
+
+`GET /api/v1/attempts/{id}` is `IN_PROGRESS`, `GRADING`, `GRADED` or `FAILED`. Score, verdict, feedback,
+`missingPoints`, `gradedBy` and the answer key are included only when the status is `GRADED`. Another
+user's attempt is 404.
+
+```bash
+ATTEMPT=$(curl -s -X POST -H "X-API-Key: $API_KEY" \
+  "localhost:8080/api/v1/study-sets/$STUDY_SET_ID/attempts")
+# 201 {"attemptId":"...","questions":[{"id":"...","number":1,"type":"MCQ","question":"...","options":["..."]}]}
+
+ATTEMPT_ID=$(printf '%s' "$ATTEMPT" | sed -n 's/.*"attemptId":"\([^"]*\)".*/\1/p')
+QUESTION_ID=$(printf '%s' "$ATTEMPT" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+
+curl -s -X PUT -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"selectedOptionIndex":0}' \
+  "localhost:8080/api/v1/attempts/$ATTEMPT_ID/answers/$QUESTION_ID"
+
+curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Idempotency-Key: grade-demo-1' \
+  "localhost:8080/api/v1/attempts/$ATTEMPT_ID/finish"
+# 200 when there is no free text, otherwise 202 {"attemptId":"...","jobId":"..."}
+
+curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/attempts/$ATTEMPT_ID"
+```
+
+## API (Phase 1, 2, 3, 4, 5, 6, 7 and 8)
 
 | Method & path | Auth | |
 |---|---|---|
@@ -396,6 +450,10 @@ curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID
 | `POST /api/v1/documents/{id}/explain/stream` | `X-API-Key` | SSE. `delta` text, then `done` usage (`ttftMs`). 404 / 409 before the stream. Kill switch is 503 `LLM_DISABLED` |
 | `POST /api/v1/study-sets` | `X-API-Key` | JSON body above. 202 `{studySetId, jobId}`. Optional `Idempotency-Key`. Kinds include FLASHCARDS and TEST |
 | `GET /api/v1/study-sets/{id}` | `X-API-Key` | explanation, quiz, flashcards, test, citations (`pageNo`, offsets, verbatim quote). Another user is 404 |
+| `POST /api/v1/study-sets/{id}/attempts` | `X-API-Key` | 201 `{attemptId, questions}` without the answer key. 404 if the set is not yours. 409 if it is not `READY` |
+| `PUT /api/v1/attempts/{id}/answers/{questionId}` | `X-API-Key` | `{selectedOptionIndex}` or `{value}` or `{text}`. 409 after finish. 404 for another user |
+| `POST /api/v1/attempts/{id}/finish` | `X-API-Key` | 200 graded, or 202 `{attemptId, jobId}` when free text needs `GRADE_ATTEMPT`. Optional `Idempotency-Key`. Finishing again is 409 |
+| `GET /api/v1/attempts/{id}` | `X-API-Key` | `IN_PROGRESS`, `GRADING`, `GRADED` or `FAILED`. Scores and the answer key only when `GRADED`. Another user is 404 |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 

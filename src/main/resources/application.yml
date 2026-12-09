@@ -82,6 +82,10 @@ studyguide:
     window-concurrency: ${STUDY_WINDOW_CONCURRENCY:3}
     # Longer notes are rejected with 422 NOTE_TOO_LONG. They are not truncated.
     max-input-chars: ${STUDY_MAX_INPUT_CHARS:60000}
+  grading:
+    # Verdicts are derived from the score. The model does not name CORRECT / PARTIALLY_CORRECT / INCORRECT.
+    correct-at: ${GRADING_CORRECT_AT:0.8}
+    partial-at: ${GRADING_PARTIAL_AT:0.4}
   llm:
     # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
     enabled: ${LLM_ENABLED:true}
