@@ -1,6 +1,7 @@
 package dev.havlicek.studyguide.study
 
 import dev.havlicek.studyguide.ImageReading
+import dev.havlicek.studyguide.grading.GradeDraft
 import dev.havlicek.studyguide.llm.OcrPageReading
 import dev.havlicek.studyguide.llm.OcrPrompts
 import org.junit.jupiter.api.Test
@@ -93,6 +94,23 @@ class StrictJsonSchemaTest {
         assertEquals("ATP", draft.shortAnswer.single().modelAnswer)
         assertEquals(listOf("ATP", "energy"), draft.shortAnswer.single().rubric)
         assertTrue(!draft.toString().contains("ATP"))
+    }
+
+    @Test
+    fun `grade schema requires every property and binds a partial score`() {
+        val schema = json.readTree(BeanOutputConverter(GradeDraft::class.java).jsonSchema)
+        assertStrictObjects(schema)
+        assertEquals(setOf("answers"), requiredKeys(schema))
+        assertEquals(setOf("questionId", "score", "feedback", "missingPoints"), requiredKeys(objectSchema(schema, "answers")))
+        val raw = """
+            {"answers":[{"questionId":"11111111-1111-1111-1111-111111111111","score":0.5,
+                         "feedback":"The place is wrong.","missingPoints":["thylakoids","ATP"]}]}
+        """.trimIndent()
+        val draft = BeanOutputConverter(GradeDraft::class.java).convert(raw)
+        assertEquals(0.5, draft.answers.single().score)
+        assertEquals(listOf("thylakoids", "ATP"), draft.answers.single().missingPoints)
+        assertTrue(!draft.toString().contains("thylakoids"))
+        assertTrue(!draft.answers.single().toString().contains("The place"))
     }
 
     @Test

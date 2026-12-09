@@ -70,7 +70,6 @@ class DevDummyJobHandler(private val json: JsonMapper) : JobHandler {
 class UnimplementedJobHandlers : JobHandler {
     override val types = setOf(
         JobType.EMBED_DOCUMENT,
-        JobType.GRADE_ATTEMPT,
     )
 
     override fun handle(ctx: JobContext): JsonNode? =
