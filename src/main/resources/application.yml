@@ -26,7 +26,7 @@ spring:
         # OpenAiResponsesChatModel (Responses API) instead of Chat Completions
         api: responses
     model:
-      # Phase 1 only needs chat; embeddings (text-embedding-3-small) come in Phase 9
+      # Embeddings go through the shared OpenAIClient (LlmGateway.embed), not this auto-config.
       embedding: none
       image: none
       audio:
@@ -86,6 +86,15 @@ studyguide:
     # Verdicts are derived from the score. The model does not name CORRECT / PARTIALLY_CORRECT / INCORRECT.
     correct-at: ${GRADING_CORRECT_AT:0.8}
     partial-at: ${GRADING_PARTIAL_AT:0.4}
+  ask:
+    # One chunk of a page. Offsets are into that page's stored text.
+    chunk-chars: ${ASK_CHUNK_CHARS:1200}
+    top-k: ${ASK_TOP_K:6}
+    # Cosine similarity. The best hit must reach this or the answer is general knowledge, with no citations.
+    min-similarity: ${ASK_MIN_SIMILARITY:0.30}
+    embed-batch-size: ${ASK_EMBED_BATCH_SIZE:64}
+    # openai calls the embeddings API. hash is the deterministic stand-in used by tests.
+    embeddings: ${ASK_EMBEDDINGS:openai}
   llm:
     # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
     enabled: ${LLM_ENABLED:true}

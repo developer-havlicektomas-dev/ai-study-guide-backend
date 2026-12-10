@@ -90,6 +90,7 @@ class OcrGatewayTest {
             recorder,
             props,
             fake,
+            EmbeddingClient { _, _, _ -> error("embed is not used") },
             json,
         )
         assertEquals(ErrorCode.LLM_DISABLED, assertFailsWith<ApiException> { gateway.ocrPage(request()) }.code)
@@ -104,6 +105,7 @@ class OcrGatewayTest {
         recorder,
         props,
         fake,
+        EmbeddingClient { _, _, _ -> error("embed is not used") },
         json,
     )
 

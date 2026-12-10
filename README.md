@@ -33,6 +33,11 @@ cancels the model call; the ledger row is still written once.
 MCQ, true/false and short-answer questions. MCQ and true/false are scored in the finish request. Free-text
 answers are one `GRADE_ATTEMPT` job and one GRADE call. The verdict comes from the score, not from the model.
 
+**Phase 9**: retrieval and Q&A. A successful extract enqueues `EMBED_DOCUMENT`, which chunks each page
+(character offsets into `document_page.text`) and stores `text-embedding-3-small` vectors in pgvector.
+`POST /api/v1/ask` streams an answer with citations. Every vector query filters `user_id` in SQL. If the
+best hit is below `ASK_MIN_SIMILARITY`, the answer is labeled general knowledge and has no citations.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -139,6 +144,11 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
 | `GRADING_CORRECT_AT` | short-answer verdict | default `0.8`. Score at or above this is `CORRECT` |
 | `GRADING_PARTIAL_AT` | short-answer verdict | default `0.4`. At or above this, and below correct-at, is `PARTIALLY_CORRECT` |
+| `ASK_CHUNK_CHARS` | embedding chunks | default `1200`. Offsets stay inside one page |
+| `ASK_TOP_K` | vector search | default `6` |
+| `ASK_MIN_SIMILARITY` | sufficiency gate | default `0.30` cosine. Below this, the answer is general knowledge and has no citations |
+| `ASK_EMBED_BATCH_SIZE` | embeddings calls | default `64` chunks per call |
+| `ASK_EMBEDDINGS` | embeddings client | `openai` (default) or `hash` (tests; no API call) |
 | `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
 
 ## LLM gateway (Phase 2)

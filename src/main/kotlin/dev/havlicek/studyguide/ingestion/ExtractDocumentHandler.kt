@@ -11,6 +11,7 @@ import dev.havlicek.studyguide.jobs.JobCancelledException
 import dev.havlicek.studyguide.jobs.JobContext
 import dev.havlicek.studyguide.jobs.JobHandler
 import dev.havlicek.studyguide.jobs.JobPermanentException
+import dev.havlicek.studyguide.jobs.JobService
 import dev.havlicek.studyguide.jobs.JobType
 import dev.havlicek.studyguide.llm.Plan
 import org.slf4j.LoggerFactory
@@ -38,6 +39,7 @@ class ExtractDocumentHandler(
     private val pdfs: PdfTextExtractor,
     private val ocr: OcrService,
     private val props: UploadProperties,
+    private val jobs: JobService,
     private val json: JsonMapper,
 ) : JobHandler {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -143,6 +145,13 @@ class ExtractDocumentHandler(
             documentId, pages.size, extracted.ocrPageCount, blank, poor.size, sizeBytes,
         )
         ctx.progress(100, "pages ${pages.size}")
+        if (ctx.isCancelled()) throw JobCancelledException()
+        // Page text is committed by saveReady. The embed job chunks it and writes vectors.
+        // A second attempt of this extract gets its own key, so a retry does not reuse a stale embed.
+        val embed = json.createObjectNode()
+        embed.put("documentId", documentId.toString())
+        embed.put("plan", plan(ctx).name)
+        jobs.enqueue(ctx.userId, JobType.EMBED_DOCUMENT, embed, "embed:${ctx.jobId}:${ctx.attempt}")
         val result = json.createObjectNode()
         result.put("pageCount", pages.size)
         result.put("ocrPageCount", extracted.ocrPageCount)

@@ -131,8 +131,8 @@ class ExplainLiveTest(
             this.text.append(text)
         }
 
-        override fun done(usage: ExplainUsage) {
-            this.usage.set(usage)
+        override fun done(body: Any) {
+            this.usage.set(body as ExplainUsage)
             finished.countDown()
         }
 
