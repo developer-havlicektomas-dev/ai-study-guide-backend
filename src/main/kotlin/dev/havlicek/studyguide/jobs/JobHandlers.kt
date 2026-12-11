@@ -65,13 +65,3 @@ class DevDummyJobHandler(private val json: JsonMapper) : JobHandler {
     }
 }
 
-/** Real handlers arrive with the features that enqueue these types. A stray row fails once, without retries. */
-@Component
-class UnimplementedJobHandlers : JobHandler {
-    override val types = setOf(
-        JobType.EMBED_DOCUMENT,
-    )
-
-    override fun handle(ctx: JobContext): JsonNode? =
-        throw JobPermanentException("${ctx.type} is not implemented yet")
-}

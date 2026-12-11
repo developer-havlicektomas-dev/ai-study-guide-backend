@@ -43,6 +43,29 @@ data class TokenUsage(
     val reasoningTokens: Int = 0,
 )
 
+/**
+ * Texts to embed. [toString] omits them: a question and a note chunk are both private.
+ * [jobId] is the EMBED_DOCUMENT job when the call comes from the worker, and null for a question.
+ */
+data class EmbedRequest(
+    val userId: UUID,
+    val plan: Plan,
+    val texts: List<String>,
+    val jobId: UUID? = null,
+) {
+    override fun toString(): String =
+        "EmbedRequest(userId=$userId, plan=$plan, jobId=$jobId, count=${texts.size}, chars=${texts.sumOf { it.length }})"
+}
+
+data class EmbedResult(
+    val vectors: List<FloatArray>,
+    val model: String,
+    val usage: TokenUsage,
+    val costUsd: BigDecimal,
+    val latencyMs: Int,
+    val plan: Plan,
+)
+
 data class LlmResult(
     val text: String,
     val model: String,
@@ -163,7 +186,7 @@ class LlmUsageRecorder(
 }
 
 /**
- * The only entry point for chat, structured and streaming model calls.
+ * The only entry point for chat, structured, streaming and embedding model calls.
  *
  * Spring AI's chat model is the call path (`store: false` is sent by [org.springframework.ai.openai.responses.OpenAiResponsesChatModel]
  * itself and is not configurable). This class picks the profile, checks [LlmGuard], sets `safetyIdentifier`, and
@@ -178,6 +201,7 @@ class LlmGateway(
     private val recorder: LlmUsageRecorder,
     private val props: LlmProperties,
     private val ocr: OcrTransport,
+    private val embeddings: EmbeddingClient,
     private val json: JsonMapper,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -267,6 +291,38 @@ class LlmGateway(
             throw mapUpstream(e)
         } finally {
             CallTicketHolder.clear()
+        }
+    }
+
+    /**
+     * One embeddings call for [EmbedRequest.texts]. The profile is the EMBED row (text-embedding-3-small,
+     * no reasoning effort). The kill switch and the spend caps run before the client is called. The ledger
+     * row is operation EMBED, including when the call fails (tokens 0). The texts are not logged.
+     */
+    fun embed(request: EmbedRequest): EmbedResult {
+        require(request.texts.isNotEmpty()) { "texts are required" }
+        require(request.texts.all { it.isNotBlank() }) { "embedding text is blank" }
+        guard.check(request.userId, request.plan)
+        val profile = profiles.resolve(LlmJob.EMBED, request.plan)
+        val ticket = CallTicket(request.userId, request.jobId, LlmJob.EMBED, request.plan, profile.model, null)
+        try {
+            val batch = embeddings.embed(request.texts, profile.model, profile.timeout)
+            ticket.usage = TokenUsage(inputTokens = batch.inputTokens.coerceAtLeast(0))
+            recorder.recordOnce(ticket)
+            if (batch.vectors.size != request.texts.size || batch.vectors.any { it.size != EMBEDDING_DIMENSIONS }) {
+                throw ApiException(ErrorCode.LLM_BAD_RESPONSE, "The AI provider returned an unexpected embedding")
+            }
+            return EmbedResult(
+                vectors = batch.vectors,
+                model = profile.model,
+                usage = ticket.usage,
+                costUsd = ticket.costUsd,
+                latencyMs = ticket.elapsed(),
+                plan = request.plan,
+            )
+        } catch (e: Exception) {
+            recorder.recordOnce(ticket)
+            throw mapUpstream(e)
         }
     }
 

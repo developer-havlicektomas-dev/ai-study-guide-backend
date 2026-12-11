@@ -213,17 +213,69 @@ class LlmGatewayTest {
         assertEquals(LlmJob.GRADE, store.rows.single().operation)
     }
 
+    @Test
+    fun `an embedding call is booked as EMBED at the embedding price and does not log the text`() {
+        val secret = "chloroplast-secret-text"
+        val seen = mutableListOf<String>()
+        val client = EmbeddingClient { texts, model, _ ->
+            seen += model
+            assertEquals(listOf(secret), texts)
+            EmbeddingBatch(listOf(FloatArray(EMBEDDING_DIMENSIONS) { 0.01f }), 1_000_000)
+        }
+        val gateway = gateway(ScriptedChatModel { error("chat model must not be called") }, embeddings = client)
+        val result = gateway.embed(EmbedRequest(user, Plan.PRO, listOf(secret)))
+        assertEquals(LlmDefaults.EMBEDDING, seen.single())
+        assertEquals(LlmDefaults.EMBEDDING, result.model)
+        assertEquals(Plan.PRO, result.plan)
+        assertEquals(1_000_000, result.usage.inputTokens)
+        assertEquals(0, result.usage.outputTokens)
+        assertEquals(0, BigDecimal("0.02").compareTo(result.costUsd))
+        val row = store.rows.single()
+        assertEquals(LlmJob.EMBED, row.operation)
+        assertEquals(Plan.PRO, row.plan)
+        assertEquals(LlmDefaults.EMBEDDING, row.model)
+        assertEquals(null, row.effort)
+        assertEquals(1_000_000, row.inputTokens)
+        assertEquals(0, row.outputTokens)
+        assertEquals(0, BigDecimal("0.02").compareTo(row.costUsd))
+    }
+
+    @Test
+    fun `the kill switch refuses an embedding before the client is called`() {
+        val called = java.util.concurrent.atomic.AtomicBoolean(false)
+        val client = EmbeddingClient { _, _, _ ->
+            called.set(true)
+            error("embed must not be called")
+        }
+        val gateway = gateway(
+            ScriptedChatModel { error("chat model must not be called") },
+            LlmGuard(store, props.copy(enabled = false), Clock.systemUTC()),
+            client,
+        )
+        val error = assertFailsWith<ApiException> {
+            gateway.embed(EmbedRequest(user, Plan.FREE, listOf("notes")))
+        }
+        assertEquals(ErrorCode.LLM_DISABLED, error.code)
+        assertFalse(called.get())
+        assertEquals(0, store.rows.size)
+    }
+
     private fun request(job: LlmJob = LlmJob.GRADE) = LlmRequest(user, Plan.FREE, job, userText = "Reply with the single word pong.")
 
-    private fun gateway(model: ChatModel, guard: LlmGuard = this.guard) = LlmGateway(
+    private fun gateway(
+        model: ChatModel,
+        guard: LlmGuard = this.guard,
+        embeddings: EmbeddingClient = EmbeddingClient { _, _, _ -> error("embed is not used") },
+    ) = LlmGateway(
         model,
         ModelProfiles(props),
         guard,
         recorder,
-        props,
-        OcrTransport { error("ocr not used") },
-        tools.jackson.databind.json.JsonMapper.builder().build(),
-    )
+            props,
+            OcrTransport { error("ocr not used") },
+            embeddings,
+            tools.jackson.databind.json.JsonMapper.builder().build(),
+        )
 }
 
 internal class RecordingStore : LlmUsageStore {

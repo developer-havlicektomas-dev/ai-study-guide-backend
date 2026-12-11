@@ -14,3 +14,6 @@ studyguide:
   uploads:
     temp-dir: build/test-uploads
     sweep-interval: 1h
+  # Deterministic vectors. Live tests that need the real model set studyguide.ask.embeddings=openai.
+  ask:
+    embeddings: hash

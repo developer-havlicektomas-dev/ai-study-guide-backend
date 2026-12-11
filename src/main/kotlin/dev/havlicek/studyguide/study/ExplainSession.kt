@@ -46,7 +46,7 @@ data class ExplainProblem(
  */
 interface ExplainSink {
     fun delta(text: String)
-    fun done(usage: ExplainUsage)
+    fun done(body: Any)
     fun failure(problem: ExplainProblem)
     fun onClientGone(action: () -> Unit)
 }
@@ -161,9 +161,9 @@ class SseExplainSink(
         send("delta", mapOf("text" to text))
     }
 
-    override fun done(usage: ExplainUsage) {
+    override fun done(body: Any) {
         try {
-            send("done", usage)
+            send("done", body)
         } finally {
             finish()
         }
@@ -205,7 +205,7 @@ class SseExplainSink(
     }
 }
 
-internal fun explainProblem(error: Throwable): ExplainProblem {
+fun explainProblem(error: Throwable): ExplainProblem {
     val api = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }.filterIsInstance<ApiException>().firstOrNull()
     if (api != null) return problem(api.code, api.message ?: api.code.title)
     val upstream = UpstreamErrors.classify(error)
@@ -224,7 +224,7 @@ private fun problem(code: ErrorCode, detail: String): ExplainProblem {
     )
 }
 
-internal fun clientGone(error: Throwable): Boolean {
+fun clientGone(error: Throwable): Boolean {
     var current: Throwable? = error
     while (current != null) {
         if (current is IOException) return true

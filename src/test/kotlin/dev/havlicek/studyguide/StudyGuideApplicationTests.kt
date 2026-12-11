@@ -36,11 +36,11 @@ class StudyGuideApplicationTests(
         val tables = jdbc.sql(
             """
             SELECT table_name FROM information_schema.tables
-            WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage', 'job', 'job_event', 'study_set')
+            WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage', 'job', 'job_event', 'study_set', 'document_chunk')
             ORDER BY 1
             """.trimIndent()
         ).query(String::class.java).list()
-        assertEquals(listOf("api_key", "app_user", "job", "job_event", "llm_usage", "study_set"), tables)
+        assertEquals(listOf("api_key", "app_user", "document_chunk", "job", "job_event", "llm_usage", "study_set"), tables)
         val preferred = jdbc.sql(
             """
             SELECT is_nullable, column_default
