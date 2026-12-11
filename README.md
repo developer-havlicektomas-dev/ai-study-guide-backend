@@ -38,6 +38,11 @@ answers are one `GRADE_ATTEMPT` job and one GRADE call. The verdict comes from t
 `POST /api/v1/ask` streams an answer with citations. Every vector query filters `user_id` in SQL. If the
 best hit is below `ASK_MIN_SIMILARITY`, the answer is labeled general knowledge and has no citations.
 
+**Phase 10**: Firebase Authentication (email + password). A verified ID token provisions one user by `uid`.
+`POST /api/v1/me/consent` records "confirmed 15+" plus the current terms and privacy versions. No date of
+birth is stored. Upload, generation, explain, ask and attempts return 403 `CONSENT_REQUIRED` until that
+consent is current. API keys stay for dev/CI and are treated as already consented.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -149,7 +154,12 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `ASK_MIN_SIMILARITY` | sufficiency gate | default `0.30` cosine. Below this, the answer is general knowledge and has no citations |
 | `ASK_EMBED_BATCH_SIZE` | embeddings calls | default `64` chunks per call |
 | `ASK_EMBEDDINGS` | embeddings client | `openai` (default) or `hash` (tests; no API call) |
-| `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
+| `FIREBASE_PROJECT_ID` | Firebase ID tokens | empty disables JWT auth (API keys only). Not a secret. Example: `ai-study-guide-ddcc5` |
+| `FIREBASE_JWK_SET_URI` | signing keys | optional. Default is Google's securetoken JWKS |
+| `CONSENT_TERMS_VERSION` | `POST /me/consent` | default `2026-12-01`. The client must send this exact string |
+| `CONSENT_PRIVACY_VERSION` | `POST /me/consent` | default `2026-12-01` |
+| `CONSENT_EXEMPT_DEV_CALLERS` | API-key users | default `true`. Dev/CI keys are treated as consented |
+| `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
 
 ## LLM gateway (Phase 2)
 
@@ -440,12 +450,72 @@ curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Idempotency-Key: grade-demo-1' \
 curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/attempts/$ATTEMPT_ID"
 ```
 
-## API (Phase 1, 2, 3, 4, 5, 6, 7 and 8)
+## Firebase auth and consent (Phase 10)
+
+`FIREBASE_PROJECT_ID` empty (the default) leaves Firebase off. API keys work as before.
+
+When it is set, the API accepts `Authorization: Bearer <Firebase ID token>` next to `X-API-Key`. Both become the
+same `CurrentCaller`. The token is checked against issuer `https://securetoken.google.com/<project id>`, audience
+equal to the project id, expiry, issued-at, a non-empty `sub` (the Firebase uid), and Google's securetoken JWKS
+(`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`). `email_verified`
+must be boolean `true`, otherwise the response is 403 `EMAIL_NOT_VERIFIED`. The first valid token for a uid inserts
+one `app_user` row (`INSERT … ON CONFLICT DO NOTHING`, then select). A later token refreshes the email and does
+not create a second user. If a request sends both headers, the bearer token is the one that is authenticated, and
+an invalid token is 401 even when the API key would have been valid.
+
+`GET /api/v1/me` returns the id, email, `authenticatedVia` (`API_KEY` or `FIREBASE`), `devUser`, and `consent`
+(stored flag, versions, `satisfied`, `devExempt`, and the required versions). `POST /api/v1/me/consent` takes
+
+```json
+{"ageConfirmed15Plus": true, "termsVersion": "2026-12-01", "privacyVersion": "2026-12-01"}
+```
+
+`ageConfirmed15Plus: false` is 422 and does not erase a consent already stored. The versions must equal
+`CONSENT_TERMS_VERSION` and `CONSENT_PRIVACY_VERSION`. What is stored is the boolean, the two version strings,
+and timestamps (`age_confirmed_at` of the first confirmation, `consented_at` of the latest acceptance). There is
+no date-of-birth column.
+
+Until that consent matches the current versions, a Firebase caller who uploads, explains, generates a study set,
+asks, or starts or finishes an attempt gets 403 `CONSENT_REQUIRED`. `detail` follows `Accept-Language` (`en` or
+`cs`) and otherwise `preferredLanguage`. `/me`, `/me/consent`, reads, deletes and job cancel stay available.
+API-key callers are dev/CI users (`devUser: true`). With `CONSENT_EXEMPT_DEV_CALLERS=true` (the default) they are
+`consent.devExempt` and may call those routes without a stored row, so current tests and scripts keep working.
+
+Every resource route loads or writes rows with the caller's user id. Another user's document, study set, job or
+attempt is 404, the same as a missing id. Ask and explain do that check before any model call, and vector search
+filters `user_id` in SQL.
+
+### Try a real Firebase project
+
+No service-account JSON is required. Set `FIREBASE_PROJECT_ID=ai-study-guide-ddcc5` (or another project you own)
+and restart. In the Firebase console, enable Email/Password, create a user, and mark the email verified. Sign in
+with the Identity Toolkit REST API using the project's Web API key from Project settings. That key belongs in
+your local shell, not in git. The request is `accounts:signInWithPassword` with the email, the password, and
+`returnSecureToken: true`. The response field `idToken` is the bearer token (about one hour). Do not commit it.
+
+```bash
+curl -s -H "Authorization: Bearer $FIREBASE_ID_TOKEN" localhost:8080/api/v1/me
+curl -s -X POST -H "Authorization: Bearer $FIREBASE_ID_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"ageConfirmed15Plus":true,"termsVersion":"2026-12-01","privacyVersion":"2026-12-01"}' \
+  localhost:8080/api/v1/me/consent
+curl -s -X POST -H "Authorization: Bearer $FIREBASE_ID_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"title":"Notes","text":"Mitosis copies a cell."}' \
+  localhost:8080/api/v1/documents/text
+```
+
+Tests sign tokens locally (Nimbus, an RSA key created in the test process, a JWKS stub). They do not call Google
+or OpenAI.
+
+## API (Phase 1 through 10)
+
+Authentication on the routes below is `X-API-Key` or, when Firebase is enabled, `Authorization: Bearer`.
+Firebase callers need current consent before upload, explain, study-set creation, ask, and attempts.
 
 | Method & path | Auth | |
 |---|---|---|
 | `GET /actuator/health` | public | `{"status":"UP"}` |
-| `GET /api/v1/me` | `X-API-Key` | profile of the key's user |
+| `GET /api/v1/me` | API key or Firebase | id, email, consent status, required versions. Works before consent |
+| `POST /api/v1/me/consent` | API key or Firebase | `{ageConfirmed15Plus, termsVersion, privacyVersion}`. False age or a wrong version is 422. Works before consent |
 | `GET /api/v1/usage` | `X-API-Key` | UTC month-to-date and today: calls, tokens, cost, plus plan and monthly cap |
 | `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway |
 | `POST /api/v1/dev/jobs/dummy` | `X-API-Key` | only when `DEV_DUMMY_JOBS_ENABLED=true`. 202 `{"jobId"}`. Optional `Idempotency-Key`. Body `{steps, stepMillis, failTimes?}` |
@@ -473,4 +543,7 @@ Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 ```
 
 API keys are random 256-bit tokens; the database stores only their SHA-256 (`api_key.key_hash`) and the check uses a
-constant-time comparison. They are for dev/CI; mobile clients will use Firebase ID tokens (Phase 10).
+constant-time comparison. They are for dev/CI. Mobile clients send a Firebase ID token as `Authorization: Bearer`.
+An unverified email is 403 `EMAIL_NOT_VERIFIED`. A Firebase caller without current 15+ / terms / privacy consent
+is 403 `CONSENT_REQUIRED` on upload, explain, study generation, ask, and attempts. `detail` is English or Czech
+(`Accept-Language`, otherwise `preferredLanguage`). Other error details stay English.

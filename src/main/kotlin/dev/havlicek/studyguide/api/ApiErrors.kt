@@ -36,6 +36,8 @@ enum class ErrorCode(val status: HttpStatus, val title: String) {
     INVALID_REQUEST(HttpStatus.BAD_REQUEST, "Invalid request"),
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Missing or invalid credentials"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "Forbidden"),
+    EMAIL_NOT_VERIFIED(HttpStatus.FORBIDDEN, "Email not verified"),
+    CONSENT_REQUIRED(HttpStatus.FORBIDDEN, "Consent required"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
     CONFLICT(HttpStatus.CONFLICT, "Conflict"),
     DOCUMENT_NOT_READY(HttpStatus.CONFLICT, "Document is not ready"),

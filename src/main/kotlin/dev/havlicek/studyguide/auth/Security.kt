@@ -14,12 +14,15 @@ import org.springframework.http.ProblemDetail
 import org.springframework.security.authentication.AbstractAuthenticationToken
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.authentication.BadCredentialsException
+import org.springframework.security.authentication.ProviderManager
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.annotation.web.invoke
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter
 import org.springframework.security.web.savedrequest.NullRequestCache
@@ -30,16 +33,18 @@ import org.springframework.web.context.request.NativeWebRequest
 import org.springframework.web.filter.OncePerRequestFilter
 import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.method.support.ModelAndViewContainer
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import tools.jackson.databind.json.JsonMapper
 import java.net.URI
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 const val API_KEY_HEADER = "X-API-Key"
 
-/** Who is calling, for the whole request. Phase 10 adds `FIREBASE`. */
+/** Who is calling, for the whole request. API keys and Firebase ID tokens both become this principal. */
 data class CurrentCaller(val userId: UUID, val via: Via, val keyLabel: String? = null) {
-    enum class Via { API_KEY }
+    enum class Via { API_KEY, FIREBASE }
 }
 
 class CallerAuthentication(val caller: CurrentCaller) : AbstractAuthenticationToken(listOf(SimpleGrantedAuthority("ROLE_USER"))) {
@@ -59,6 +64,7 @@ object ProblemResponses {
     fun write(request: HttpServletRequest, response: HttpServletResponse, problem: ProblemDetail, headers: Map<String, String> = emptyMap()) {
         if (problem.instance == null) problem.instance = URI.create(request.requestURI)
         response.status = problem.status
+        response.characterEncoding = StandardCharsets.UTF_8.name()
         response.contentType = MediaType.APPLICATION_PROBLEM_JSON_VALUE
         headers.forEach(response::setHeader)
         val body = linkedMapOf<String, Any?>(
@@ -72,10 +78,19 @@ object ProblemResponses {
 /**
  * Stateless X-API-Key authentication. Valid key -> [CurrentCaller] for the key's user; unknown/revoked key -> 401 at
  * once. No key -> anonymous, so public endpoints (health) work and protected ones get the entry point's 401.
+ * When Firebase is enabled, a request that already carries `Authorization: Bearer` is left to the resource server.
+ * An invalid bearer token is rejected there and is not retried as an API key.
  */
-class ApiKeyAuthenticationFilter(private val keys: ApiKeyRepository) : OncePerRequestFilter() {
+class ApiKeyAuthenticationFilter(
+    private val keys: ApiKeyRepository,
+    private val firebaseEnabled: Boolean,
+) : OncePerRequestFilter() {
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
+        if (firebaseEnabled && hasBearer(request)) {
+            chain.doFilter(request, response)
+            return
+        }
         val presented = request.getHeader(API_KEY_HEADER)?.trim()
         if (!presented.isNullOrEmpty()) {
             val key = keys.findActive(presented)
@@ -87,6 +102,9 @@ class ApiKeyAuthenticationFilter(private val keys: ApiKeyRepository) : OncePerRe
         chain.doFilter(request, response)
     }
 
+    private fun hasBearer(request: HttpServletRequest): Boolean =
+        request.getHeader(HttpHeaders.AUTHORIZATION)?.trim()?.startsWith("Bearer", ignoreCase = true) == true
+
     companion object {
         val WWW_AUTHENTICATE = mapOf(HttpHeaders.WWW_AUTHENTICATE to "ApiKey header=\"$API_KEY_HEADER\"")
     }
@@ -97,9 +115,15 @@ class ApiKeyAuthenticationFilter(private val keys: ApiKeyRepository) : OncePerRe
 class SecurityConfig {
 
     @Bean
-    fun apiSecurityFilterChain(http: HttpSecurity, keys: ApiKeyRepository): SecurityFilterChain {
+    fun apiSecurityFilterChain(
+        http: HttpSecurity,
+        keys: ApiKeyRepository,
+        users: AppUserRepository,
+        firebase: FirebaseProperties,
+    ): SecurityFilterChain {
+        val decoder = if (firebase.enabled) FirebaseTokens.decoder(firebase) else null
         http {
-            csrf { disable() }            // no cookies/browser sessions: CSRF needs ambient credentials, API keys are explicit
+            csrf { disable() }            // no cookies/browser sessions: CSRF needs ambient credentials, API keys and bearer tokens are explicit
             httpBasic { disable() }
             formLogin { disable() }
             logout { disable() }
@@ -112,11 +136,45 @@ class SecurityConfig {
                 authorize("/actuator/health/**", permitAll)
                 authorize(anyRequest, authenticated)
             }
-            addFilterBefore<AnonymousAuthenticationFilter>(ApiKeyAuthenticationFilter(keys))
+            addFilterBefore<AnonymousAuthenticationFilter>(ApiKeyAuthenticationFilter(keys, firebase.enabled))
+            if (decoder != null) {
+                val converter = FirebaseAuthenticationConverter(users)
+                // A manager with no parent. The shared one delegates to the bean below, which would hide
+                // email_not_verified and invalid-token errors behind a generic credential failure.
+                val firebaseManager = ProviderManager(
+                    JwtAuthenticationProvider(decoder).apply { setJwtAuthenticationConverter(converter) },
+                )
+                // oauth2ResourceServer().jwt(): iss, aud, exp and signature. email_verified is enforced in the converter.
+                oauth2ResourceServer {
+                    authenticationEntryPoint = FirebaseAuthenticationEntryPoint(firebase.projectId)
+                    bearerTokenResolver = DefaultBearerTokenResolver().apply {
+                        setAllowFormEncodedBodyParameter(false)
+                        setAllowUriQueryParameter(false)
+                    }
+                    jwt {
+                        jwtDecoder = decoder
+                        jwtAuthenticationConverter = converter
+                        authenticationManager = firebaseManager
+                    }
+                }
+            }
             exceptionHandling {
                 authenticationEntryPoint = { request, response, _ ->
-                    ProblemResponses.write(request, response, ErrorCode.UNAUTHENTICATED.problem("Send your API key in the $API_KEY_HEADER header"),
-                        ApiKeyAuthenticationFilter.WWW_AUTHENTICATE)
+                    if (firebase.enabled) {
+                        ProblemResponses.write(
+                            request, response,
+                            ErrorCode.UNAUTHENTICATED.problem(
+                                "Send a Firebase ID token in the Authorization header, or an API key in the $API_KEY_HEADER header",
+                            ),
+                            mapOf(HttpHeaders.WWW_AUTHENTICATE to "Bearer realm=\"${firebase.projectId}\", ApiKey header=\"$API_KEY_HEADER\""),
+                        )
+                    } else {
+                        ProblemResponses.write(
+                            request, response,
+                            ErrorCode.UNAUTHENTICATED.problem("Send your API key in the $API_KEY_HEADER header"),
+                            ApiKeyAuthenticationFilter.WWW_AUTHENTICATE,
+                        )
+                    }
                 }
                 accessDeniedHandler = { request, response, _ ->
                     ProblemResponses.write(request, response, ErrorCode.FORBIDDEN.problem("You are not allowed to do this"))
@@ -126,9 +184,9 @@ class SecurityConfig {
         return http.build()
     }
 
-    /** API keys are the only credentials; also stops Boot from creating a default user with a generated password. */
+    /** Stops Boot from creating a default user with a generated password. Requests authenticate via the filters above. */
     @Bean
-    fun authenticationManager() = AuthenticationManager { throw BadCredentialsException("Use the $API_KEY_HEADER header") }
+    fun authenticationManager() = AuthenticationManager { throw BadCredentialsException("Use the $API_KEY_HEADER header or a Firebase ID token") }
 }
 
 /** Lets controllers take a [CurrentCaller] parameter (only reachable on authenticated routes). */
@@ -142,8 +200,12 @@ class CurrentCallerArgumentResolver : HandlerMethodArgumentResolver {
 }
 
 @Component
-class CallerWebConfig : WebMvcConfigurer {
+class CallerWebConfig(private val consentGate: ConsentGate) : WebMvcConfigurer {
     override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
         resolvers += CurrentCallerArgumentResolver()
+    }
+
+    override fun addInterceptors(registry: InterceptorRegistry) {
+        registry.addInterceptor(consentGate)
     }
 }
