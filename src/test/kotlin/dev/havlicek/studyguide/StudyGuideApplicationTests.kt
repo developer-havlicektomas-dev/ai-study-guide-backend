@@ -16,6 +16,7 @@ import org.springframework.test.context.ActiveProfiles
 import java.math.BigDecimal
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 @SpringBootTest(properties = ["spring.ai.openai.api-key=test-placeholder"])
 @ActiveProfiles("test")
@@ -50,6 +51,23 @@ class StudyGuideApplicationTests(
         ).query { rs, _ -> rs.getString("is_nullable") to rs.getString("column_default") }.single()
         assertEquals("YES", preferred.first)
         assertEquals(null, preferred.second)
+        val age = jdbc.sql(
+            """
+            SELECT data_type, is_nullable, column_default
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'app_user' AND column_name = 'age_confirmed_15_plus'
+            """.trimIndent()
+        ).query { rs, _ -> Triple(rs.getString("data_type"), rs.getString("is_nullable"), rs.getString("column_default")) }.single()
+        assertEquals("boolean", age.first)
+        assertEquals("NO", age.second)
+        assertTrue(age.third?.contains("false") == true)
+        val birth = jdbc.sql(
+            """
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'app_user' AND column_name ~* 'birth'
+            """.trimIndent()
+        ).query(Int::class.java).single()
+        assertEquals(0, birth)
         assertEquals(1, jdbc.sql("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").query(Int::class.java).single())
     }
 

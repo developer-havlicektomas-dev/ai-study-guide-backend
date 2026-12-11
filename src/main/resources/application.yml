@@ -44,6 +44,15 @@ studyguide:
     dummy-jobs-enabled: ${DEV_DUMMY_JOBS_ENABLED:false}
     # X-Plan: PRO is ignored unless this is true. Users are FREE until Phase 11.
     plan-override-enabled: ${DEV_PLAN_OVERRIDE_ENABLED:false}
+  firebase:
+    # Empty disables Firebase JWT auth. API keys keep working. The project id is not a secret.
+    project-id: ${FIREBASE_PROJECT_ID:}
+    jwk-set-uri: ${FIREBASE_JWK_SET_URI:https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com}
+  consent:
+    terms-version: ${CONSENT_TERMS_VERSION:2026-12-01}
+    privacy-version: ${CONSENT_PRIVACY_VERSION:2026-12-01}
+    # API-key callers are dev/CI users and may upload without a stored consent row.
+    exempt-dev-callers: ${CONSENT_EXEMPT_DEV_CALLERS:true}
   jobs:
     worker-count: ${JOBS_WORKER_COUNT:2}
     poll-interval: ${JOBS_POLL_INTERVAL:500ms}
