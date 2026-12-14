@@ -1,9 +1,10 @@
 package dev.havlicek.studyguide.usage
 
 import dev.havlicek.studyguide.auth.CurrentCaller
-import dev.havlicek.studyguide.llm.LlmProperties
 import dev.havlicek.studyguide.llm.Plan
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanCatalog
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaView
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
@@ -26,6 +28,10 @@ data class UsageWindow(
 data class UsageResponse(
     val plan: Plan,
     val monthlyCapUsd: BigDecimal,
+    val monthlyUsedUsd: BigDecimal,
+    val monthlyResetsAt: Instant,
+    val dailyResetsAt: Instant,
+    val quotas: List<QuotaView>,
     val month: UsageWindow,
     val today: UsageWindow,
 )
@@ -34,23 +40,28 @@ data class UsageResponse(
 @RequestMapping("/api/v1")
 class UsageController(
     private val store: LlmUsageStore,
-    private val props: LlmProperties,
-    private val plans: PlanResolver,
+    private val catalog: PlanCatalog,
+    private val guard: PlanGuard,
     private val clock: Clock,
 ) {
-    /** The caller's UTC month-to-date and UTC today, plus the plan cap those calls are checked against. */
+    /** Plan, daily slots, pages today, and month-to-date USD against the plan cap. Resets are UTC. */
     @GetMapping("/usage")
     fun usage(caller: CurrentCaller, request: HttpServletRequest): UsageResponse {
-        val plan = plans.resolve(request)
+        val plan = guard.resolve(caller.userId, request)
         val today = LocalDate.now(clock.withZone(ZoneOffset.UTC))
         val dayStart = today.atStartOfDay().toInstant(ZoneOffset.UTC)
         val dayEnd = today.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC)
         val monthStart = today.withDayOfMonth(1).atStartOfDay().toInstant(ZoneOffset.UTC)
         val monthEnd = today.withDayOfMonth(1).plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC)
+        val month = store.summary(caller.userId, monthStart, monthEnd).toWindow()
         return UsageResponse(
             plan = plan,
-            monthlyCapUsd = props.caps.monthly(plan).setScale(2, RoundingMode.HALF_UP),
-            month = store.summary(caller.userId, monthStart, monthEnd).toWindow(),
+            monthlyCapUsd = catalog.limits(plan).monthlyUsd.setScale(2, RoundingMode.HALF_UP),
+            monthlyUsedUsd = month.costUsd,
+            monthlyResetsAt = monthEnd,
+            dailyResetsAt = dayEnd,
+            quotas = guard.quotaView(caller.userId, plan, today),
+            month = month,
             today = store.summary(caller.userId, dayStart, dayEnd).toWindow(),
         )
     }

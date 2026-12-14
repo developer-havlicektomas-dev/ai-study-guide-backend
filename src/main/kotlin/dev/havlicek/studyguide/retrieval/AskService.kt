@@ -11,7 +11,9 @@ import dev.havlicek.studyguide.llm.LlmGateway
 import dev.havlicek.studyguide.llm.LlmJob
 import dev.havlicek.studyguide.llm.LlmRequest
 import dev.havlicek.studyguide.llm.ModelProfiles
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanFeature
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaCounter
 import dev.havlicek.studyguide.study.InstructionLineDetector
 import dev.havlicek.studyguide.study.StudyLanguage
 import jakarta.servlet.http.HttpServletRequest
@@ -71,7 +73,7 @@ class AskService(
     private val gateway: LlmGateway,
     private val profiles: ModelProfiles,
     private val costs: CostCalculator,
-    private val plans: PlanResolver,
+    private val planGuard: PlanGuard,
     private val props: AskProperties,
     private val json: JsonMapper,
 ) {
@@ -99,10 +101,21 @@ class AskService(
         }
         val language = AskLanguage.resolve(body?.language, question)
         val languageName = StudyLanguage.languageName(language)
-        val plan = plans.resolve(request)
-        // The guard runs inside embed(), so a kill switch is a normal HTTP error and no SSE bytes are sent.
-        val embedded = gateway.embed(EmbedRequest(userId, plan, listOf(question)))
-        val retrieved = chunks.search(userId, documentIds, embedded.vectors.single(), props.topK)
+        val plan = planGuard.resolve(userId, request)
+        val ticket = planGuard.open(userId, request, plan, setOf(PlanFeature.QA), QuotaCounter.ASK, 1)
+        // Spend and the daily slot are taken before embed. A kill switch is still a normal HTTP error.
+        val embedded = try {
+            gateway.embed(EmbedRequest(userId, plan, listOf(question)))
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
+        val retrieved = try {
+            chunks.search(userId, documentIds, embedded.vectors.single(), props.topK)
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
         val top = retrieved.firstOrNull()?.similarity
         val grounded = notesAreSufficient(top, props.minSimilarity)
         val kept = if (grounded) retrieved.filter { notesAreSufficient(it.similarity, props.minSimilarity) } else emptyList()
@@ -125,7 +138,12 @@ class AskService(
                 userText = AskPrompts.fallback(question, languageName),
             )
         }
-        val flux = gateway.stream(llm)
+        val flux = try {
+            gateway.stream(llm).doOnError { ticket.release() }
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
         val citations = kept.map { chunk ->
             AskCitation(chunk.documentId, chunk.pageNo, chunk.start, chunk.end, chunk.quote)
         }

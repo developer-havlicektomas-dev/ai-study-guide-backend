@@ -115,13 +115,14 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `LLM_ENVIRONMENT` | ledger `environment` | `DEV` (default), `EVAL` or `PROD`. DEV and EVAL share the dev budget |
 | `LLM_SAFETY_IDENTIFIER_SALT` | Responses `safety_identifier` | optional; SHA-256 of `salt + userId` |
 | `LLM_GLOBAL_DAILY_USD` | all users, UTC day | default `5` |
-| `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.30` |
-| `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `5` |
+| `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.50`. Same value as the plan catalogue |
+| `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `15`. Same value as the plan catalogue |
 | `LLM_DEV_BUDGET_USD` | `devSpend` ceiling | default `10` |
 | `LLM_DEV_REFUSE_AT_USD` | dev/eval guard | default `8` (refuse when DEV+EVAL spend reaches this) |
 | `LLM_LONG_CONTEXT_PRICE_FACTOR` | prompts over 272,000 input tokens | default `1.0` — verify on the OpenAI pricing page |
 | `DEV_LLM_PING_ENABLED` | `POST /api/v1/dev/llm/ping` | default `false` |
-| `DEV_PLAN_OVERRIDE_ENABLED` | `X-Plan: PRO` | default `false`; everyone is FREE until Phase 11 |
+| `DEV_PLAN_OVERRIDE_ENABLED` | `X-Plan: FREE` or `PRO` | default `false`. When false the header is ignored and the plan comes from `entitlement` |
+| `DEV_ENTITLEMENTS_ENABLED` | `PUT /api/v1/dev/entitlements/{userId}` | default `false`. Writes a MANUAL row for local testing |
 | `DEV_DUMMY_JOBS_ENABLED` | `POST /api/v1/dev/jobs/dummy` | default `false`. The dummy handler makes no LLM calls |
 | `JOBS_WORKER_COUNT` | job runner | default `2`. `0` claims nothing |
 | `JOBS_POLL_INTERVAL` | claim loop | default `500ms` |
@@ -138,10 +139,20 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `UPLOAD_TEXT_PAGE_CHARS` | pasted text pages | default `3000` |
 | `UPLOAD_FREE_MAX_BYTES` | FREE plan | default `10485760` (10 MB) per file |
 | `UPLOAD_FREE_MAX_FILES` | FREE plan | default `5` per request |
-| `UPLOAD_FREE_MAX_PAGES` | FREE plan | default `20` per document |
+| `UPLOAD_FREE_MAX_PAGES` | not enforced | default `10`. The page cap is `PLAN_FREE_MAX_PAGES_PER_UPLOAD` |
 | `UPLOAD_PRO_MAX_BYTES` | PRO plan | default `26214400` (25 MB) per file |
 | `UPLOAD_PRO_MAX_FILES` | PRO plan | default `20` per request |
-| `UPLOAD_PRO_MAX_PAGES` | PRO plan | default `100` per document |
+| `UPLOAD_PRO_MAX_PAGES` | not enforced | default `50`. The page cap is `PLAN_PRO_MAX_PAGES_PER_UPLOAD` |
+| `PLAN_FREE_DAILY_GENERATIONS` | FREE generations and explanations | default `3` per UTC day |
+| `PLAN_FREE_DAILY_ASKS` | FREE asks | default `20` per UTC day |
+| `PLAN_FREE_DAILY_GRADES` | FREE free-text grades | default `20` per UTC day |
+| `PLAN_FREE_DAILY_PAGES` | FREE uploaded pages | default `20` per UTC day |
+| `PLAN_FREE_MAX_PAGES_PER_UPLOAD` | FREE upload | default `10`. Over this and within PRO is 402 |
+| `PLAN_PRO_DAILY_GENERATIONS` | PRO generations and explanations | default `50` per UTC day |
+| `PLAN_PRO_DAILY_ASKS` | PRO asks | default `200` per UTC day |
+| `PLAN_PRO_DAILY_GRADES` | PRO free-text grades | default `200` per UTC day |
+| `PLAN_PRO_DAILY_PAGES` | PRO uploaded pages | default `300` per UTC day |
+| `PLAN_PRO_MAX_PAGES_PER_UPLOAD` | PRO upload | default `50`. Over this is 422 `TOO_MANY_PAGES` |
 | `OCR_CONCURRENCY` | OCR page pool | default `3`. PDF pages with a text layer are not part of this |
 | `OCR_RENDER_DPI` | scanned PDF pages | default `150`. Rendered in memory, then scaled to `UPLOAD_IMAGE_LONG_EDGE` |
 | `MULTIPART_MAX_FILE_SIZE` | servlet ceiling | default `32MB`. Above the plan limit; the plan limit is enforced while streaming |
@@ -206,8 +217,8 @@ part of output and are stored beside it, not added again. Prompts **above 272,00
 |---|---|---|
 | `studyguide.llm.enabled` | true | 503 `LLM_DISABLED` |
 | `studyguide.llm.caps.global-daily-usd` | 5 | 429 `GLOBAL_DAILY_CAP_REACHED` |
-| `studyguide.llm.caps.free-monthly-usd` | 0.30 | 429 `MONTHLY_CAP_REACHED` |
-| `studyguide.llm.caps.pro-monthly-usd` | 5 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.plans.free.monthly-usd` | 0.50 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.plans.pro.monthly-usd` | 15 | 429 `MONTHLY_CAP_REACHED` |
 | `studyguide.llm.caps.dev-budget-usd` | 10 | reported by `devSpend` |
 | `studyguide.llm.caps.dev-refuse-at-usd` | 8 | 503 `DEV_BUDGET_REACHED` |
 
@@ -268,12 +279,16 @@ unknown type is 415 `UNSUPPORTED_MEDIA`. Each file is copied into `{UPLOAD_TEMP_
 `0700`, file `0600`) and the copy stops as soon as the plan's byte limit is crossed: 413 `PAYLOAD_TOO_LARGE` and the
 partial file is deleted. Too many files or pages is 422 (`TOO_MANY_FILES`, `TOO_MANY_PAGES`).
 
-| Plan | Bytes / file | Files / request | Pages / document |
-|---|---|---|---|
-| FREE | 10 MB | 5 | 20 |
-| PRO | 25 MB | 20 | 100 |
+| Plan | Bytes / file | Files / request | Pages / upload | Pages / UTC day |
+|---|---|---|---|---|
+| FREE | 10 MB | 5 | 10 | 20 |
+| PRO | 25 MB | 20 | 50 | 300 |
 
-Everyone is FREE until Phase 11. With `DEV_PLAN_OVERRIDE_ENABLED=true`, `X-Plan: PRO` selects the PRO row.
+The byte and file limits come from `studyguide.upload`. The page limits come from `studyguide.plans`.
+An upload inside the caller's plan is accepted. More pages than that plan allows, but still inside the
+highest plan, is 402 `PLAN_FEATURE_LOCKED` (upgrading fixes it). More pages than every plan allows is
+422 `TOO_MANY_PAGES`. With no entitlement row the caller is FREE. `X-Plan` is ignored unless
+`DEV_PLAN_OVERRIDE_ENABLED=true`.
 `spring.servlet.multipart` (32 MB / 600 MB) is only a process-wide ceiling above those limits.
 
 The response is **202** and a JSON **array** of `{documentId, jobId}`, one entry per file. Each file is its own
@@ -506,7 +521,60 @@ curl -s -X POST -H "Authorization: Bearer $FIREBASE_ID_TOKEN" -H 'Content-Type: 
 Tests sign tokens locally (Nimbus, an RSA key created in the test process, a JWKS stub). They do not call Google
 or OpenAI.
 
-## API (Phase 1 through 10)
+## Plans, quotas and the monthly cap (Phase 11)
+
+`GET /api/v1/plans` is public. It lists FREE and PRO: the model (`gpt-6-luna` or `gpt-6.1-terra`), the daily counters, the page cap, the monthly USD cap, and the feature flags. FREE includes flashcards, tests and Q&A. PRO adds HARD difficulty. Explanation, quiz and OCR stay on every plan.
+
+The caller's plan is the `entitlement` row, read on every request. No row, `status = INACTIVE`, or `expires_at` in the past is FREE. `source` is `MANUAL` until RevenueCat (Phase 12). A downgrade is visible on the next HTTP call. A job already queued keeps the plan stamped on its payload.
+
+Before a study set, an explanation, an ask, a free-text grade, or an upload spends anything, the request is checked in this order: authentication, consent, feature (402), monthly cap (429), then the daily take (429). The slot is one row in `usage_daily` (user, UTC day, counter). The take is a single `INSERT … ON CONFLICT … DO UPDATE … WHERE used + amount <= limit RETURNING`. A failed model call or a job that ends `FAILED` or `CANCELLED` gives the slot back. A succeeded job keeps it.
+
+| Counter | What takes one slot |
+|---|---|
+| `GENERATION` | `POST /study-sets` and `POST /documents/{id}/explain/stream` share this counter |
+| `ASK` | `POST /ask` |
+| `GRADE` | `POST /attempts/{id}/finish` only when a free-text answer needs the model |
+| `PAGES` | the page count of an accepted upload |
+
+OCR and embedding jobs do not take another daily slot. They still go through the monthly cap inside the gateway.
+
+`GET /api/v1/usage` adds the caller's plan, each counter's used / limit / remaining, pages today, month-to-date USD against the cap, and the UTC reset times (`dailyResetsAt`, `monthlyResetsAt`).
+
+| Status | Code | When | `Retry-After` |
+|---|---|---|---|
+| 402 | `PLAN_FEATURE_LOCKED` | HARD, a feature the plan lacks, or more pages than this plan allows | none. An upgrade fixes it |
+| 429 | `QUOTA_EXCEEDED` | daily generations, asks, grades or pages | seconds until the next UTC midnight |
+| 429 | `MONTHLY_CAP_REACHED` | month-to-date `llm_usage` cost has reached the plan cap | seconds until 00:00 UTC on the 1st |
+
+The body carries `limit`, `used` and `resetAt`. `detail` is English or Czech, from `Accept-Language` and otherwise `preferredLanguage`.
+
+The dev route is off unless `DEV_ENTITLEMENTS_ENABLED=true`. It writes `source = MANUAL` and clears any store, environment and RevenueCat id:
+
+```bash
+curl -s -X PUT -H "X-API-Key: $DEV_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"plan":"PRO","status":"ACTIVE"}' \
+  localhost:8080/api/v1/dev/entitlements/$USER_ID
+```
+
+The same row from SQL, with the flag left off:
+
+```sql
+INSERT INTO entitlement (user_id, plan, source, status)
+VALUES ('00000000-0000-0000-0000-000000000000', 'PRO', 'MANUAL', 'ACTIVE')
+ON CONFLICT (user_id) DO UPDATE SET
+    plan = EXCLUDED.plan,
+    source = 'MANUAL',
+    status = EXCLUDED.status,
+    store = NULL,
+    environment = NULL,
+    expires_at = NULL,
+    rc_customer_id = NULL,
+    updated_at = now();
+```
+
+`status` is `ACTIVE` or `INACTIVE`. An optional `expiresAt` (ISO-8601) makes a PRO row FREE once that instant has passed.
+
+## API (Phase 1 through 11)
 
 Authentication on the routes below is `X-API-Key` or, when Firebase is enabled, `Authorization: Bearer`.
 Firebase callers need current consent before upload, explain, study-set creation, ask, and attempts.
@@ -514,10 +582,12 @@ Firebase callers need current consent before upload, explain, study-set creation
 | Method & path | Auth | |
 |---|---|---|
 | `GET /actuator/health` | public | `{"status":"UP"}` |
+| `GET /api/v1/plans` | public | FREE and PRO limits, models and feature flags. No API key |
 | `GET /api/v1/me` | API key or Firebase | id, email, consent status, required versions. Works before consent |
 | `POST /api/v1/me/consent` | API key or Firebase | `{ageConfirmed15Plus, termsVersion, privacyVersion}`. False age or a wrong version is 422. Works before consent |
-| `GET /api/v1/usage` | `X-API-Key` | UTC month-to-date and today: calls, tokens, cost, plus plan and monthly cap |
-| `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway |
+| `GET /api/v1/usage` | `X-API-Key` | plan, daily used/remaining per counter, pages today, month-to-date USD against the cap, UTC reset times, plus the token totals |
+| `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway. Counts against the daily slot |
+| `PUT /api/v1/dev/entitlements/{userId}` | `X-API-Key` | only when `DEV_ENTITLEMENTS_ENABLED=true`. Body `{plan, status?, expiresAt?}`. Unknown user is 404. Does not require consent |
 | `POST /api/v1/dev/jobs/dummy` | `X-API-Key` | only when `DEV_DUMMY_JOBS_ENABLED=true`. 202 `{"jobId"}`. Optional `Idempotency-Key`. Body `{steps, stepMillis, failTimes?}` |
 | `GET /api/v1/jobs/{id}` | `X-API-Key` | status, progress, message, result, error, attempts. Another user's job is 404 |
 | `GET /api/v1/jobs/{id}/events` | `X-API-Key` | `text/event-stream`. `Last-Event-ID` resumes. Ends on succeeded / failed / cancelled |
@@ -545,5 +615,5 @@ Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 API keys are random 256-bit tokens; the database stores only their SHA-256 (`api_key.key_hash`) and the check uses a
 constant-time comparison. They are for dev/CI. Mobile clients send a Firebase ID token as `Authorization: Bearer`.
 An unverified email is 403 `EMAIL_NOT_VERIFIED`. A Firebase caller without current 15+ / terms / privacy consent
-is 403 `CONSENT_REQUIRED` on upload, explain, study generation, ask, and attempts. `detail` is English or Czech
-(`Accept-Language`, otherwise `preferredLanguage`). Other error details stay English.
+is 403 `CONSENT_REQUIRED` on upload, explain, study generation, ask, and attempts. `GET /plans` and `GET /usage` do not need consent. `detail` is English or Czech
+(`Accept-Language`, otherwise `preferredLanguage`) for consent errors and for `PLAN_FEATURE_LOCKED`, `QUOTA_EXCEEDED` and `MONTHLY_CAP_REACHED`. Other error details stay English.

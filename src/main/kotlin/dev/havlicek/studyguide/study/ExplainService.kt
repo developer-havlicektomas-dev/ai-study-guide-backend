@@ -11,7 +11,8 @@ import dev.havlicek.studyguide.llm.LlmGateway
 import dev.havlicek.studyguide.llm.LlmJob
 import dev.havlicek.studyguide.llm.LlmRequest
 import dev.havlicek.studyguide.llm.ModelProfiles
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaCounter
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
@@ -39,7 +40,7 @@ data class ExplainRequest(
 class ExplainService(
     private val documents: DocumentStore,
     private val users: AppUserRepository,
-    private val plans: PlanResolver,
+    private val planGuard: PlanGuard,
     private val gateway: LlmGateway,
     private val profiles: ModelProfiles,
     private val costs: CostCalculator,
@@ -74,18 +75,24 @@ class ExplainService(
         val (language, source) = StudyLanguage.resolve(requested, user.preferredLanguage, listOf(document.language))
         val languageName = StudyLanguage.languageName(language)
         val note = pages.joinToString("\n\n") { page -> "Page ${page.pageNo}\n${page.text}" }
-        val plan = plans.resolve(request)
+        val plan = planGuard.resolve(userId, request)
+        val ticket = planGuard.open(userId, request, plan, emptySet(), QuotaCounter.GENERATION, 1)
         val profile = profiles.resolve(LlmJob.EXPLAIN, plan)
-        // begin() inside stream() checks the guard before this flux can be subscribed.
-        val flux = gateway.stream(
-            LlmRequest(
-                userId = userId,
-                plan = plan,
-                job = LlmJob.EXPLAIN,
-                userText = StudyPrompts.explain(document.title.orEmpty(), languageName, note),
-                systemText = StudyPrompts.explainSystem(languageName),
-            ),
-        )
+        // begin() inside stream() checks the guard again before this flux can be subscribed.
+        val flux = try {
+            gateway.stream(
+                LlmRequest(
+                    userId = userId,
+                    plan = plan,
+                    job = LlmJob.EXPLAIN,
+                    userText = StudyPrompts.explain(document.title.orEmpty(), languageName, note),
+                    systemText = StudyPrompts.explainSystem(languageName),
+                ),
+            ).doOnError { ticket.release() }
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
         log.info(
             "explain stream document={} user={} language={} source={} model={}",
             documentId, userId, language, source.wire, profile.model,

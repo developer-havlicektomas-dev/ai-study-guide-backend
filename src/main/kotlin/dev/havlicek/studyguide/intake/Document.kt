@@ -70,4 +70,5 @@ data class StagedUpload(
     val sizeBytes: Long,
     val sha256: String,
     val maxPages: Int,
+    val pageCount: Int,
 )

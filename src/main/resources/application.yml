@@ -42,8 +42,34 @@ studyguide:
     llm-ping-enabled: ${DEV_LLM_PING_ENABLED:false}
     # POST /api/v1/dev/jobs/dummy is not registered unless this is true.
     dummy-jobs-enabled: ${DEV_DUMMY_JOBS_ENABLED:false}
-    # X-Plan: PRO is ignored unless this is true. Users are FREE until Phase 11.
+    # X-Plan selects FREE or PRO for this request only. Ignored unless this is true.
     plan-override-enabled: ${DEV_PLAN_OVERRIDE_ENABLED:false}
+    # PUT /api/v1/dev/entitlements/{userId} is not registered unless this is true.
+    entitlements-enabled: ${DEV_ENTITLEMENTS_ENABLED:false}
+  plans:
+    free:
+      daily-generations: ${PLAN_FREE_DAILY_GENERATIONS:3}
+      daily-asks: ${PLAN_FREE_DAILY_ASKS:20}
+      daily-grades: ${PLAN_FREE_DAILY_GRADES:20}
+      daily-pages: ${PLAN_FREE_DAILY_PAGES:20}
+      max-pages-per-upload: ${PLAN_FREE_MAX_PAGES_PER_UPLOAD:10}
+      monthly-usd: ${LLM_MONTHLY_CAP_FREE_USD:0.50}
+      features:
+        - FLASHCARDS
+        - TEST
+        - QA
+    pro:
+      daily-generations: ${PLAN_PRO_DAILY_GENERATIONS:50}
+      daily-asks: ${PLAN_PRO_DAILY_ASKS:200}
+      daily-grades: ${PLAN_PRO_DAILY_GRADES:200}
+      daily-pages: ${PLAN_PRO_DAILY_PAGES:300}
+      max-pages-per-upload: ${PLAN_PRO_MAX_PAGES_PER_UPLOAD:50}
+      monthly-usd: ${LLM_MONTHLY_CAP_PRO_USD:15}
+      features:
+        - FLASHCARDS
+        - TEST
+        - HARD
+        - QA
   firebase:
     # Empty disables Firebase JWT auth. API keys keep working. The project id is not a secret.
     project-id: ${FIREBASE_PROJECT_ID:}
@@ -74,11 +100,13 @@ studyguide:
     free:
       max-bytes-per-file: ${UPLOAD_FREE_MAX_BYTES:10485760}
       max-files: ${UPLOAD_FREE_MAX_FILES:5}
-      max-pages: ${UPLOAD_FREE_MAX_PAGES:20}
+      # Not the enforced page cap. That is studyguide.plans.free.max-pages-per-upload.
+      max-pages: ${UPLOAD_FREE_MAX_PAGES:10}
     pro:
       max-bytes-per-file: ${UPLOAD_PRO_MAX_BYTES:26214400}
       max-files: ${UPLOAD_PRO_MAX_FILES:20}
-      max-pages: ${UPLOAD_PRO_MAX_PAGES:100}
+      # Not the enforced page cap. That is studyguide.plans.pro.max-pages-per-upload.
+      max-pages: ${UPLOAD_PRO_MAX_PAGES:50}
   ocr:
     # Pages in flight against the OCR profile. PDFs with a text layer never call the model.
     concurrency: ${OCR_CONCURRENCY:3}
@@ -116,8 +144,9 @@ studyguide:
     long-context-price-factor: ${LLM_LONG_CONTEXT_PRICE_FACTOR:1.0}
     caps:
       global-daily-usd: ${LLM_GLOBAL_DAILY_USD:5}
-      free-monthly-usd: ${LLM_MONTHLY_CAP_FREE_USD:0.30}
-      pro-monthly-usd: ${LLM_MONTHLY_CAP_PRO_USD:5}
+      # Same env vars as studyguide.plans.*.monthly-usd. The guard reads the plan catalogue.
+      free-monthly-usd: ${LLM_MONTHLY_CAP_FREE_USD:0.50}
+      pro-monthly-usd: ${LLM_MONTHLY_CAP_PRO_USD:15}
       dev-budget-usd: ${LLM_DEV_BUDGET_USD:10}
       dev-refuse-at-usd: ${LLM_DEV_REFUSE_AT_USD:8}
     # USD per 1M tokens: input / cached input / output. Embeddings have no output price.

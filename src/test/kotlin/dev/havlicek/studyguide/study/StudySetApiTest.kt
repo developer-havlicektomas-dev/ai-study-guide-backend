@@ -48,6 +48,7 @@ import kotlin.test.fail
         "spring.ai.openai.api-key=test-placeholder",
         "studyguide.jobs.worker-count=0",
         "studyguide.dev.plan-override-enabled=true",
+        "studyguide.plans.free.daily-generations=1000",
         "studyguide.study.chunk-chars=80",
         "studyguide.study.window-chars=200",
         "studyguide.study.window-concurrency=2",

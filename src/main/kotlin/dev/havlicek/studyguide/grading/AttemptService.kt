@@ -5,7 +5,8 @@ import dev.havlicek.studyguide.api.ErrorCode
 import dev.havlicek.studyguide.jobs.JobService
 import dev.havlicek.studyguide.jobs.JobStore
 import dev.havlicek.studyguide.jobs.JobType
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaCounter
 import dev.havlicek.studyguide.study.StudySetStore
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
@@ -26,7 +27,7 @@ class AttemptService(
     private val studySets: StudySetStore,
     private val jobs: JobService,
     private val jobStore: JobStore,
-    private val plans: PlanResolver,
+    private val planGuard: PlanGuard,
     private val props: GradingProperties,
     private val json: JsonMapper,
 ) {
@@ -119,12 +120,23 @@ class AttemptService(
             val fresh = attempts.findForUser(userId, attempt.id) ?: throw ApiException(ErrorCode.NOT_FOUND, "Attempt not found")
             return FinishResult.Graded(toView(fresh))
         }
+        val plan = planGuard.resolve(userId, request)
+        val ticket = planGuard.open(userId, request, plan, emptySet(), QuotaCounter.GRADE, 1)
         val payload = json.createObjectNode()
         payload.put("attemptId", attempt.id.toString())
-        payload.put("plan", plans.resolve(request).name)
-        val jobId = jobs.enqueue(userId, JobType.GRADE_ATTEMPT, payload, key)
+        payload.put("plan", plan.name)
+        ticket.writeOn(payload)
+        val jobId = try {
+            jobs.enqueue(userId, JobType.GRADE_ATTEMPT, payload, key)
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
         val queued = attempts.markGrading(attempt.id, userId, jobId, key)
-        if (!queued) throw ApiException(ErrorCode.CONFLICT, "This attempt is already finished")
+        if (!queued) {
+            ticket.release()
+            throw ApiException(ErrorCode.CONFLICT, "This attempt is already finished")
+        }
         log.info(
             "finished attempt={} studySet={} status=GRADING questions={} freeText={} job={}",
             attempt.id, attempt.studySetId, attempt.questions.size, freeText, jobId,

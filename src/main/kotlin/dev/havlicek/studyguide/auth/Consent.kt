@@ -30,6 +30,9 @@ data class ConsentProperties(
 /**
  * Routes that create or send study content to a model. Reads, deletes, `/me` and `/me/consent` stay open
  * so a caller can accept the current policy, inspect what they already have, or delete it.
+ *
+ * Every POST, PUT, PATCH and DELETE must be in [rules] or [exempt]. `ConsentRouteCoverageTest` fails
+ * the build when a new mutating route is in neither list. GET /plans and GET /usage are reads.
  */
 object ConsentPaths {
     private val rules = listOf(
@@ -45,10 +48,25 @@ object ConsentPaths {
         "POST" to Regex("^/api/v1/dev/jobs/dummy$"),
     )
 
-    fun requires(method: String, path: String): Boolean {
+    /**
+     * Mutating routes that do not send notes to a model: accepting the policy, cancelling a job,
+     * deleting a document, and the dev-only entitlement switch (off unless the flag is on).
+     */
+    private val exempt = listOf(
+        "POST" to Regex("^/api/v1/me/consent$"),
+        "POST" to Regex("^/api/v1/jobs/[^/]+/cancel$"),
+        "DELETE" to Regex("^/api/v1/documents/[^/]+$"),
+        "PUT" to Regex("^/api/v1/dev/entitlements/[^/]+$"),
+    )
+
+    fun requires(method: String, path: String): Boolean = matches(rules, method, path)
+
+    fun exempt(method: String, path: String): Boolean = matches(exempt, method, path)
+
+    private fun matches(table: List<Pair<String, Regex>>, method: String, path: String): Boolean {
         val normalized = normalize(path)
         val verb = method.uppercase()
-        return rules.any { (expected, pattern) -> expected == verb && pattern.matches(normalized) }
+        return table.any { (expected, pattern) -> expected == verb && pattern.matches(normalized) }
     }
 
     internal fun normalize(path: String): String {

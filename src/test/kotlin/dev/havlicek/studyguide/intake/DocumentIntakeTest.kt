@@ -150,6 +150,13 @@ class DocumentIntakeTest(
         val pages = TestFiles.pdf(*Array(21) { "p$it" })
         assertTrue(pages.size < 60_000, "fixture is ${pages.size} bytes, so this must fail on pages rather than size")
         postFiles(part("long.pdf", "application/pdf", pages))
+            .andExpect(status().isPaymentRequired())
+            .andExpect(jsonPath("$.code").value("PLAN_FEATURE_LOCKED"))
+            .andExpect(jsonPath("$.limit").value(10))
+        assertEquals(before, storage.childIds().toSet())
+
+        val overCeiling = TestFiles.pdf(*Array(51) { "p$it" })
+        postFiles(part("huge.pdf", "application/pdf", overCeiling))
             .andExpect(status().`is`(422))
             .andExpect(jsonPath("$.code").value("TOO_MANY_PAGES"))
         assertEquals(before, storage.childIds().toSet())

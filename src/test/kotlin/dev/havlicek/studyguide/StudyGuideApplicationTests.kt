@@ -6,6 +6,8 @@ import dev.havlicek.studyguide.llm.LlmProperties
 import dev.havlicek.studyguide.llm.ModelProfiles
 import dev.havlicek.studyguide.llm.LlmJob
 import dev.havlicek.studyguide.llm.Plan
+import dev.havlicek.studyguide.plans.PlanFeature
+import dev.havlicek.studyguide.plans.PlanProperties
 import org.junit.jupiter.api.Test
 import org.springframework.ai.chat.model.ChatModel
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel
@@ -15,6 +17,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.ActiveProfiles
 import java.math.BigDecimal
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -26,6 +29,7 @@ class StudyGuideApplicationTests(
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val llm: LlmProperties,
     @Autowired private val profiles: ModelProfiles,
+    @Autowired private val plans: PlanProperties,
 ) {
     @Test
     fun `context loads with the Responses API chat model`() {
@@ -37,11 +41,20 @@ class StudyGuideApplicationTests(
         val tables = jdbc.sql(
             """
             SELECT table_name FROM information_schema.tables
-            WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage', 'job', 'job_event', 'study_set', 'document_chunk')
+            WHERE table_schema = 'public' AND table_name IN (
+                'app_user', 'api_key', 'llm_usage', 'job', 'job_event', 'study_set', 'document_chunk',
+                'entitlement', 'usage_daily'
+            )
             ORDER BY 1
             """.trimIndent()
         ).query(String::class.java).list()
-        assertEquals(listOf("api_key", "app_user", "document_chunk", "job", "job_event", "llm_usage", "study_set"), tables)
+        assertEquals(
+            listOf(
+                "api_key", "app_user", "document_chunk", "entitlement", "job", "job_event",
+                "llm_usage", "study_set", "usage_daily",
+            ),
+            tables,
+        )
         val preferred = jdbc.sql(
             """
             SELECT is_nullable, column_default
@@ -81,8 +94,21 @@ class StudyGuideApplicationTests(
         assertEquals(0, BigDecimal("0.02").compareTo(llm.prices.getValue(LlmDefaults.EMBEDDING).inputPerMillion))
         assertEquals(0, BigDecimal.ONE.compareTo(llm.longContextPriceFactor))
         assertEquals(272_000L, llm.longContextInputLimit)
-        assertEquals(0, BigDecimal("0.30").compareTo(llm.caps.freeMonthlyUsd))
-        assertEquals(0, BigDecimal("5").compareTo(llm.caps.proMonthlyUsd))
+        assertEquals(0, BigDecimal("0.50").compareTo(llm.caps.freeMonthlyUsd))
+        assertEquals(0, BigDecimal("15").compareTo(llm.caps.proMonthlyUsd))
+        assertEquals(3, plans.free.dailyGenerations)
+        assertEquals(20, plans.free.dailyAsks)
+        assertEquals(20, plans.free.dailyGrades)
+        assertEquals(20, plans.free.dailyPages)
+        assertEquals(10, plans.free.maxPagesPerUpload)
+        assertEquals(0, BigDecimal("0.50").compareTo(plans.free.monthlyUsd))
+        assertFalse(plans.free.features.map { it.uppercase() }.contains(PlanFeature.HARD.name))
+        assertEquals(50, plans.pro.dailyGenerations)
+        assertEquals(200, plans.pro.dailyAsks)
+        assertEquals(300, plans.pro.dailyPages)
+        assertEquals(50, plans.pro.maxPagesPerUpload)
+        assertEquals(0, BigDecimal("15").compareTo(plans.pro.monthlyUsd))
+        assertTrue(plans.pro.features.map { it.uppercase() }.contains(PlanFeature.HARD.name))
         assertEquals(0, BigDecimal("10").compareTo(llm.caps.devBudgetUsd))
         assertEquals(0, BigDecimal("8").compareTo(llm.caps.devRefuseAtUsd))
         assertEquals(LlmDefaults.LUNA, profiles.resolve(LlmJob.GRADE, Plan.FREE).model)

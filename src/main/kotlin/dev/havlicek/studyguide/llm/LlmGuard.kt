@@ -1,7 +1,10 @@
 package dev.havlicek.studyguide.llm
 
 import dev.havlicek.studyguide.api.ApiException
+import dev.havlicek.studyguide.api.ApiMessages
 import dev.havlicek.studyguide.api.ErrorCode
+import dev.havlicek.studyguide.plans.PlanCatalog
+import dev.havlicek.studyguide.plans.PlanProperties
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
@@ -19,6 +22,7 @@ import java.util.UUID
  * Checked by [LlmGateway] before every model call, in this order:
  * kill switch → global UTC-day cap → the caller's UTC-month cap → dev/eval budget (DEV and EVAL processes only).
  * Caps answer 429. The kill switch and the dev/eval budget answer 503. Each one is its own [ErrorCode].
+ * The monthly cap is `studyguide.plans.*.monthly-usd` (month-to-date rows in `llm_usage`).
  * The check looks at spend so far, so one in-flight call can overshoot by at most its own price.
  */
 @Component
@@ -26,10 +30,11 @@ class LlmGuard(
     private val store: LlmUsageStore,
     private val props: LlmProperties,
     private val clock: Clock,
+    private val plans: PlanCatalog = PlanCatalog(PlanProperties()),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    fun check(userId: UUID, plan: Plan) {
+    fun check(userId: UUID, plan: Plan, acceptLanguage: String? = null, preferredLanguage: String? = null) {
         if (!props.enabled) {
             throw refusal(ErrorCode.LLM_DISABLED, "LLM features are switched off by the operator", mapOf(), retryAfterSeconds = 300)
         }
@@ -46,12 +51,29 @@ class LlmGuard(
         }
         val month = monthWindow()
         val used = store.userCostUsd(userId, month.start, month.end)
-        val monthly = props.caps.monthly(plan).money()
+        val monthly = plans.limits(plan).monthlyUsd.money()
         if (used.reached(monthly)) {
             throw refusal(
                 ErrorCode.MONTHLY_CAP_REACHED,
-                "This month's LLM budget for plan ${plan.name} is used up",
-                mapOf("plan" to plan.name, "usedUsd" to used, "limitUsd" to monthly, "resetsAt" to month.end),
+                ApiMessages.of(
+                    "MONTHLY_CAP_REACHED",
+                    acceptLanguage,
+                    preferredLanguage,
+                    mapOf(
+                        "plan" to plan.name,
+                        "limit" to monthly.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                        "resetAt" to month.end.toString(),
+                    ),
+                ),
+                mapOf(
+                    "plan" to plan.name,
+                    "usedUsd" to used,
+                    "limitUsd" to monthly,
+                    "resetsAt" to month.end,
+                    "limit" to monthly,
+                    "used" to used,
+                    "resetAt" to month.end,
+                ),
                 retryAfter(month.end),
             )
         }

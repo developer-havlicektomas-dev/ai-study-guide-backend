@@ -134,6 +134,7 @@ class SecurityConfig {
                 authorize(DispatcherTypeRequestMatcher(DispatcherType.ERROR), permitAll)
                 authorize("/actuator/health", permitAll)
                 authorize("/actuator/health/**", permitAll)
+                authorize("/api/v1/plans", permitAll)
                 authorize(anyRequest, authenticated)
             }
             addFilterBefore<AnonymousAuthenticationFilter>(ApiKeyAuthenticationFilter(keys, firebase.enabled))

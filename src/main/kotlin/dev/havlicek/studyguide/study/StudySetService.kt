@@ -9,7 +9,10 @@ import dev.havlicek.studyguide.intake.DocumentStore
 import dev.havlicek.studyguide.jobs.JobService
 import dev.havlicek.studyguide.jobs.JobStore
 import dev.havlicek.studyguide.jobs.JobType
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanFeature
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaCounter
+import dev.havlicek.studyguide.plans.QuotaTicket
 import dev.havlicek.studyguide.usage.JobUsage
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import jakarta.servlet.http.HttpServletRequest
@@ -80,7 +83,7 @@ class StudySetService(
     private val jobs: JobService,
     private val jobStore: JobStore,
     private val usage: LlmUsageStore,
-    private val plans: PlanResolver,
+    private val planGuard: PlanGuard,
     private val props: StudyProperties,
     private val json: JsonMapper,
 ) {
@@ -114,6 +117,25 @@ class StudySetService(
         }
         val user = users.findActive(userId) ?: throw ApiException(ErrorCode.UNAUTHENTICATED, "User no longer exists")
         val (language, source) = StudyLanguage.resolve(parsed.language, user.preferredLanguage, loaded.languages)
+        val plan = planGuard.resolve(userId, request)
+        val ticket = planGuard.open(userId, request, plan, features(parsed), QuotaCounter.GENERATION, 1)
+        try {
+            return insertAndEnqueue(userId, key, parsed, language, source, plan, ticket)
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
+    }
+
+    private fun insertAndEnqueue(
+        userId: UUID,
+        key: String?,
+        parsed: ParsedRequest,
+        language: String,
+        source: LanguageSource,
+        plan: dev.havlicek.studyguide.llm.Plan,
+        ticket: QuotaTicket,
+    ): AcceptedStudySet {
         val id = UUID.randomUUID()
         val options = StudyOptionsView(
             quizSize = parsed.quizSize,
@@ -137,13 +159,15 @@ class StudySetService(
             ),
         )
         if (!inserted) {
+            ticket.release()
             val existing = store.findByIdempotency(userId, key!!)
                 ?: throw IllegalStateException("idempotency key was not stored")
             return accepted(existing)
         }
         val payload = json.createObjectNode()
         payload.put("studySetId", id.toString())
-        payload.put("plan", plans.resolve(request).name)
+        payload.put("plan", plan.name)
+        ticket.writeOn(payload)
         val jobId = jobs.enqueue(userId, JobType.GENERATE_STUDY_SET, payload, key)
         store.attachJob(id, jobId)
         log.info(
@@ -246,6 +270,14 @@ class StudySetService(
     private fun accepted(row: StudySetRecord): AcceptedStudySet {
         val jobId = row.jobId ?: throw IllegalStateException("study set ${row.id} has no job")
         return AcceptedStudySet(row.id, jobId)
+    }
+
+    private fun features(parsed: ParsedRequest): Set<PlanFeature> {
+        val locked = mutableSetOf<PlanFeature>()
+        if (StudyKind.FLASHCARDS.name in parsed.kinds) locked += PlanFeature.FLASHCARDS
+        if (StudyKind.TEST.name in parsed.kinds) locked += PlanFeature.TEST
+        if (parsed.difficulty == "HARD") locked += PlanFeature.HARD
+        return locked
     }
 
     private fun unprocessable(detail: String) = ApiException(ErrorCode.UNPROCESSABLE, detail)
