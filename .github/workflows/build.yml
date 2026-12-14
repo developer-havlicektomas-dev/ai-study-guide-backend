@@ -38,7 +38,26 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       # live (OpenAI) tests are excluded from build; -PskipLive makes that explicit. gitleaks has its own workflow.
-      - run: ./gradlew build -PskipLive --no-daemon
+      # A new coordinate misses the Gradle cache and Maven Central sometimes answers 429 from shared runner IPs.
+      # Retry only that case; a compile or test failure still fails the job on the first attempt.
+      - name: Build
+        run: |
+          set +e
+          mkdir -p build
+          log=build/ci-gradle.log
+          for attempt in 1 2 3; do
+            ./gradlew build -PskipLive --no-daemon 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -q "status code 429" "$log"; then
+              echo "Maven Central returned 429; retrying Gradle (attempt $((attempt + 1)) of 3)"
+              sleep $((attempt * 30))
+              continue
+            fi
+            exit "$status"
+          done
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
