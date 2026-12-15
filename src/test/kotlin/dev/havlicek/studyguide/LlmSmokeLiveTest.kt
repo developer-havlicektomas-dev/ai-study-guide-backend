@@ -1,7 +1,12 @@
 package dev.havlicek.studyguide
 
+import dev.havlicek.studyguide.llm.DevBudgetGuardExtension
+import dev.havlicek.studyguide.llm.LlmGuard
+import dev.havlicek.studyguide.llm.assumeDevBudgetOpen
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.slf4j.LoggerFactory
@@ -35,9 +40,16 @@ data class ImageReading(
 @EnabledIfEnvironmentVariable(named = "OPENAI_API_KEY", matches = ".+")
 @SpringBootTest
 @ActiveProfiles("test")
+@ExtendWith(DevBudgetGuardExtension::class)
 class LlmSmokeLiveTest(@Autowired chatModel: ChatModel) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val chatClient = ChatClient.create(chatModel)
+
+    @Autowired
+    private lateinit var guard: LlmGuard
+
+    @BeforeEach
+    fun skipWhenDevBudgetClosed() = assumeDevBudgetOpen(guard)
 
     @ParameterizedTest(name = "{0} effort={1}")
     @CsvSource(

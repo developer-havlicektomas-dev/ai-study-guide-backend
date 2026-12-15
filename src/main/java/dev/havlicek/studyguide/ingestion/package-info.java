@@ -1,5 +1,5 @@
 /**
- * Phases 4-5: PDF text layer (PDFBox) and OCR into document pages.
- * <p>Placeholder package (Phase 1 skeleton, see PLAN.md section 3).
+ * Phase 4: PDF text layer (PDFBox) and pasted-text paging. Phase 5 adds OCR for images and
+ * for PDF pages that have no text layer.
  */
 package dev.havlicek.studyguide.ingestion;

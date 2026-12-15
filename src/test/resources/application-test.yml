@@ -4,3 +4,21 @@ spring:
     url: ${TEST_DB_URL:jdbc:postgresql://localhost:5432/ai_study_guide_test}
     username: ${DB_USERNAME:ai_study_guide}
     password: ${DB_PASSWORD:}
+    hikari:
+      # Each @SpringBootTest keeps its own pool. A size of 10 overflows a default
+      # Postgres max_connections once the suite has more than a handful of contexts.
+      maximum-pool-size: 4
+      minimum-idle: 1
+
+# The queue stays idle here so one test class does not claim rows another class inserted.
+# JobQueueTest turns workers back on.
+studyguide:
+  jobs:
+    worker-count: 0
+  # Shared by every @ActiveProfiles("test") context. The sweeper thread stays quiet; startup still sweeps once.
+  uploads:
+    temp-dir: build/test-uploads
+    sweep-interval: 1h
+  # Deterministic vectors. Live tests that need the real model set studyguide.ask.embeddings=openai.
+  ask:
+    embeddings: hash
