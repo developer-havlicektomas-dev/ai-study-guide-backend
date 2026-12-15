@@ -79,6 +79,26 @@ studyguide:
     privacy-version: ${CONSENT_PRIVACY_VERSION:2026-12-01}
     # API-key callers are dev/CI users and may upload without a stored consent row.
     exempt-dev-callers: ${CONSENT_EXEMPT_DEV_CALLERS:true}
+  revenuecat:
+    # Exact Authorization header value from the RevenueCat webhook form. Empty rejects every webhook.
+    webhook-auth: ${REVENUECAT_WEBHOOK_AUTH:}
+    # Optional. When set, X-RevenueCat-Webhook-Signature must be a valid HMAC of the raw body.
+    webhook-hmac-secret: ${REVENUECAT_WEBHOOK_HMAC_SECRET:}
+    # Secret API key for REST API v2. Never logged. Empty means REST calls fail until it is set.
+    secret-api-key: ${REVENUECAT_SECRET_API_KEY:}
+    project-id: ${REVENUECAT_PROJECT_ID:}
+    # Origin only. Point this at a local mock when you do not have a RevenueCat project.
+    api-base-url: ${REVENUECAT_API_BASE_URL:https://api.revenuecat.com}
+    accept-sandbox: ${REVENUECAT_ACCEPT_SANDBOX:false}
+    # REST `entitlement_id` that maps to PRO. Real projects usually use an entl… id, not this default.
+    pro-entitlement-id: ${REVENUECAT_PRO_ENTITLEMENT_ID:pro}
+    sync-per-minute: ${REVENUECAT_SYNC_PER_MINUTE:6}
+    max-attempts: ${REVENUECAT_MAX_ATTEMPTS:5}
+    retry-base: ${REVENUECAT_RETRY_BASE:2s}
+    retry-cap: ${REVENUECAT_RETRY_CAP:2m}
+    poll-interval: ${REVENUECAT_POLL_INTERVAL:2s}
+    stale-lock: ${REVENUECAT_STALE_LOCK:2m}
+    request-timeout: ${REVENUECAT_REQUEST_TIMEOUT:10s}
   jobs:
     worker-count: ${JOBS_WORKER_COUNT:2}
     poll-interval: ${JOBS_POLL_INTERVAL:500ms}

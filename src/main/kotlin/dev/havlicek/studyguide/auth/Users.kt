@@ -39,6 +39,15 @@ class AppUserRepository(private val jdbc: JdbcClient) {
         """.trimIndent()
     ).param("id", id).query { rs, _ -> rs.toAppUser() }.optional().orElse(null)
 
+    /** The account whose Firebase uid is the RevenueCat app user id. Deleted users are ignored. */
+    fun findActiveByFirebaseUid(firebaseUid: String): AppUser? = jdbc.sql(
+        """
+        SELECT id, firebase_uid, email, preferred_language, age_confirmed_15_plus, age_confirmed_at,
+               terms_version, privacy_version, consented_at, created_at
+        FROM app_user WHERE firebase_uid = :uid AND deleted_at IS NULL
+        """.trimIndent()
+    ).param("uid", firebaseUid).query { rs, _ -> rs.toAppUser() }.optional().orElse(null)
+
     /**
      * Inserts the user for this Firebase uid, or returns the one already stored.
      * `ON CONFLICT DO NOTHING` plus a follow-up select, so two concurrent first logins insert one row.

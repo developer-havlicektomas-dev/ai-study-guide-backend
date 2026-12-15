@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.MethodParameter
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
 import org.springframework.security.authentication.AbstractAuthenticationToken
@@ -22,6 +23,7 @@ import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter
@@ -110,6 +112,30 @@ class ApiKeyAuthenticationFilter(
     }
 }
 
+/**
+ * The RevenueCat webhook sends its own `Authorization` value, which may start with `Bearer`.
+ * That must not be parsed as a Firebase ID token. Every other route keeps the default resolver.
+ */
+class WebhookAwareBearerTokenResolver : BearerTokenResolver {
+    private val delegate = DefaultBearerTokenResolver().apply {
+        setAllowFormEncodedBodyParameter(false)
+        setAllowUriQueryParameter(false)
+    }
+
+    override fun resolve(request: HttpServletRequest): String? {
+        if (isRevenueCatWebhook(request)) return null
+        return delegate.resolve(request)
+    }
+
+    companion object {
+        fun isRevenueCatWebhook(request: HttpServletRequest): Boolean {
+            val path = request.requestURI.removePrefix(request.contextPath)
+            val bare = if (path.length > 1 && path.endsWith("/")) path.dropLast(1) else path
+            return bare == "/webhooks/revenuecat"
+        }
+    }
+}
+
 @Configuration
 @EnableWebSecurity
 class SecurityConfig {
@@ -135,6 +161,8 @@ class SecurityConfig {
                 authorize("/actuator/health", permitAll)
                 authorize("/actuator/health/**", permitAll)
                 authorize("/api/v1/plans", permitAll)
+                // RevenueCat authenticates this POST itself. Firebase must not treat its Authorization header as a bearer token.
+                authorize(HttpMethod.POST, "/webhooks/revenuecat", permitAll)
                 authorize(anyRequest, authenticated)
             }
             addFilterBefore<AnonymousAuthenticationFilter>(ApiKeyAuthenticationFilter(keys, firebase.enabled))
@@ -148,10 +176,7 @@ class SecurityConfig {
                 // oauth2ResourceServer().jwt(): iss, aud, exp and signature. email_verified is enforced in the converter.
                 oauth2ResourceServer {
                     authenticationEntryPoint = FirebaseAuthenticationEntryPoint(firebase.projectId)
-                    bearerTokenResolver = DefaultBearerTokenResolver().apply {
-                        setAllowFormEncodedBodyParameter(false)
-                        setAllowUriQueryParameter(false)
-                    }
+                    bearerTokenResolver = WebhookAwareBearerTokenResolver()
                     jwt {
                         jwtDecoder = decoder
                         jwtAuthenticationConverter = converter

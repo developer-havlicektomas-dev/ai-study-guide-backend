@@ -38,6 +38,10 @@ class AuthConsentRulesTest {
         assertTrue(ConsentPaths.requires("POST", "/api/v1/attempts/$id/finish"))
         assertTrue(ConsentPaths.requires("POST", "/api/v1/dev/llm/ping"))
         assertTrue(ConsentPaths.requires("POST", "/api/v1/dev/jobs/dummy"))
+        assertTrue(ConsentPaths.requires("POST", "/api/v1/billing/sync"))
+        assertFalse(ConsentPaths.exempt("POST", "/api/v1/billing/sync"))
+        assertFalse(ConsentPaths.requires("POST", "/webhooks/revenuecat"))
+        assertTrue(ConsentPaths.exempt("POST", "/webhooks/revenuecat"))
 
         assertFalse(ConsentPaths.requires("GET", "/api/v1/documents"))
         assertFalse(ConsentPaths.requires("GET", "/api/v1/documents/$id"))

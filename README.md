@@ -43,6 +43,13 @@ best hit is below `ASK_MIN_SIMILARITY`, the answer is labeled general knowledge 
 birth is stored. Upload, generation, explain, ask and attempts return 403 `CONSENT_REQUIRED` until that
 consent is current. API keys stay for dev/CI and are treated as already consented.
 
+**Phase 11**: FREE and PRO limits. The plan is the `entitlement` row (no row, inactive, or expired is FREE).
+Daily quotas and the monthly USD cap are checked before a model call. `GET /api/v1/plans` is public.
+
+**Phase 12**: RevenueCat. A webhook stores the event and re-reads active entitlements from REST API v2;
+that re-read is what turns PRO on or off. `POST /api/v1/billing/sync` does the same check for the signed-in user.
+No RevenueCat project or key is required to build or test.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -170,7 +177,13 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `CONSENT_TERMS_VERSION` | `POST /me/consent` | default `2026-12-01`. The client must send this exact string |
 | `CONSENT_PRIVACY_VERSION` | `POST /me/consent` | default `2026-12-01` |
 | `CONSENT_EXEMPT_DEV_CALLERS` | API-key users | default `true`. Dev/CI keys are treated as consented |
-| `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
+| `REVENUECAT_WEBHOOK_AUTH` | webhook `Authorization` | exact dashboard value. Empty rejects every webhook |
+| `REVENUECAT_WEBHOOK_HMAC_SECRET` | optional HMAC | blank skips `X-RevenueCat-Webhook-Signature` |
+| `REVENUECAT_SECRET_API_KEY` | REST API v2 | secret key. Never logged. Empty makes REST calls fail |
+| `REVENUECAT_PROJECT_ID` | REST path | project id, often `proj…` |
+| `REVENUECAT_API_BASE_URL` | REST origin | default `https://api.revenuecat.com`. Use a local mock if you have no project |
+| `REVENUECAT_ACCEPT_SANDBOX` | sandbox events | default `false`. `true` processes `environment=SANDBOX` |
+| `REVENUECAT_PRO_ENTITLEMENT_ID` | PRO mapping | default `pro`. Set the real `entitlement_id` (often `entl…`) |
 
 ## LLM gateway (Phase 2)
 
@@ -525,7 +538,7 @@ or OpenAI.
 
 `GET /api/v1/plans` is public. It lists FREE and PRO: the model (`gpt-6-luna` or `gpt-6.1-terra`), the daily counters, the page cap, the monthly USD cap, and the feature flags. FREE includes flashcards, tests and Q&A. PRO adds HARD difficulty. Explanation, quiz and OCR stay on every plan.
 
-The caller's plan is the `entitlement` row, read on every request. No row, `status = INACTIVE`, or `expires_at` in the past is FREE. `source` is `MANUAL` until RevenueCat (Phase 12). A downgrade is visible on the next HTTP call. A job already queued keeps the plan stamped on its payload.
+The caller's plan is the `entitlement` row, read on every request. No row, `status = INACTIVE`, or `expires_at` in the past is FREE. `source` is `MANUAL` (dev) or `REVENUECAT` (Phase 12). A RevenueCat sync does not overwrite a MANUAL row. A downgrade is visible on the next HTTP call. A job already queued keeps the plan stamped on its payload.
 
 Before a study set, an explanation, an ask, a free-text grade, or an upload spends anything, the request is checked in this order: authentication, consent, feature (402), monthly cap (429), then the daily take (429). The slot is one row in `usage_daily` (user, UTC day, counter). The take is a single `INSERT … ON CONFLICT … DO UPDATE … WHERE used + amount <= limit RETURNING`. A failed model call or a job that ends `FAILED` or `CANCELLED` gives the slot back. A succeeded job keeps it.
 
@@ -574,7 +587,57 @@ ON CONFLICT (user_id) DO UPDATE SET
 
 `status` is `ACTIVE` or `INACTIVE`. An optional `expiresAt` (ISO-8601) makes a PRO row FREE once that instant has passed.
 
-## API (Phase 1 through 11)
+## Billing (Phase 12)
+
+A store purchase turns PRO on, and an expiry or refund turns it off, only after this server re-reads RevenueCat. The webhook is the trigger. The REST response is the plan.
+
+**This was not tested against a live RevenueCat project.** No project id or secret key was available. Tests use JSON fixtures modelled on the official samples, a test double for REST, and a local HTTP server that checks the request shape. A sandbox purchase in the stores was not made. When a project exists, the same code path is what a test purchase will hit.
+
+Docs:
+
+- [Webhooks](https://www.revenuecat.com/docs/integrations/webhooks)
+- [Event types and fields](https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields)
+- [REST API v2](https://www.revenuecat.com/docs/api-v2)
+
+### What the server does
+
+`POST /webhooks/revenuecat` is not a Firebase route. It checks the `Authorization` header against `REVENUECAT_WEBHOOK_AUTH` with `MessageDigest.isEqual` (both sides are SHA-256 hashed first, so lengths do not short-circuit the compare). If `REVENUECAT_WEBHOOK_HMAC_SECRET` is set, it also checks `X-RevenueCat-Webhook-Signature`. The documented form is `t=<unix seconds>,v1=<hex>`. The HMAC-SHA256 is over the raw bytes of `t`, a dot, and the body, before JSON parsing. `t` must be within five minutes. A missing config value for the authorization header rejects every call. A wrong check is 401 and nothing is stored.
+
+A valid event is inserted into `billing_event` (primary key is the RevenueCat event id) and the handler returns `200 {"received":true}` without waiting for REST. A duplicate id is a no-op: the row stays as it was and REST is not called again. Processing runs on a virtual thread and retries until `REVENUECAT_MAX_ATTEMPTS` (default 5). A REST failure leaves the row and marks it `FAILED` after the last attempt; the webhook has already answered 200. `environment=SANDBOX` is stored and ignored unless `REVENUECAT_ACCEPT_SANDBOX=true`.
+
+The worker calls `GET /v2/projects/{project_id}/customers/{app_user_id}/active_entitlements` with `Authorization: Bearer` the secret key. The customer id is the Firebase uid. HTTP 404 is an empty list. `next_page` is followed only on the configured host. The secret key is never written to logs or error text.
+
+`app_user_id` must equal the Firebase uid. `$RCAnonymousID:` values are stored on the event and not looked up. An unknown uid is stored and ignored. A `TRANSFER` re-syncs every id in `transferred_from` and `transferred_to` (and `app_user_id` when present). Other event types only sync `app_user_id`. Aliases stay in the payload and are not extra targets.
+
+The entitlement id from REST (`REVENUECAT_PRO_ENTITLEMENT_ID`, default `pro`) maps to plan PRO. No active match, or a match whose `expires_at` is already past, is FREE and `INACTIVE`. `expires_at` on our row is the REST value (`null` means lifetime). Phase 11 already treats a past `expires_at` as FREE on the next request. Webhook fields such as `entitlement_ids` and `expiration_at_ms` do not decide the plan, so an `EXPIRATION` that arrives before a `RENEWAL` stays PRO when REST still lists the entitlement. `CANCELLATION` and `BILLING_ISSUE` behave the same way: access changes only when the re-read says so.
+
+`store` is written only for `APP_STORE` and `PLAY_STORE` (the V11 check). Other RevenueCat stores are stored as null. A null store or environment on a later update keeps the previous value.
+
+**MANUAL rows are left alone.** A RevenueCat sync will not replace `source = MANUAL`. The dev route and the SQL in the plans section write MANUAL on purpose, and that write replaces a RevenueCat row. Delete the MANUAL row when a store purchase should take over. Until then the event is still marked processed, so it is not retried, and `detail` is `MANUAL_ENTITLEMENT`.
+
+`POST /api/v1/billing/sync` is the app's forced re-check after a purchase. It needs an API key or a Firebase token, and current consent (the same allowlist as uploads). It is limited to `REVENUECAT_SYNC_PER_MINUTE` calls per user (default 6) over a rolling minute; the next one is 429 `RATE_LIMITED` with `Retry-After`. REST failure is 502 `BILLING_UNAVAILABLE`. The body includes the entitlement and `applied` / `detail`.
+
+### Dashboard
+
+1. In the RevenueCat project, open Integrations → Webhooks → Add new configuration.
+2. URL: `https://<host>/webhooks/revenuecat`.
+3. Set the authorization header to the same string as `REVENUECAT_WEBHOOK_AUTH` (include a `Bearer ` prefix only if you put one in the env var). The app compares the whole header.
+4. Choose production, sandbox, or both. Sandbox events are dropped here unless `REVENUECAT_ACCEPT_SANDBOX=true`.
+5. Optional: enable HMAC signing and put the one-time secret in `REVENUECAT_WEBHOOK_HMAC_SECRET`. Rotating it in the dashboard invalidates the old value immediately.
+6. Create a secret API key with customer read permission and set `REVENUECAT_SECRET_API_KEY`. Set `REVENUECAT_PROJECT_ID` from the project.
+7. Set `REVENUECAT_PRO_ENTITLEMENT_ID` to the entitlement id REST returns (`entitlement_id`, often `entl…`), not only the display name. The default `pro` matches these fixtures and a project that actually uses that id.
+8. In the mobile SDK, set the app user id to the Firebase uid before purchase. Anonymous ids are ignored.
+
+`REVENUECAT_API_BASE_URL` defaults to `https://api.revenuecat.com`. Point it at a local mock when you do not have a project. Optional knobs: `REVENUECAT_SYNC_PER_MINUTE`, `REVENUECAT_MAX_ATTEMPTS`, `REVENUECAT_RETRY_BASE`, `REVENUECAT_POLL_INTERVAL`, `REVENUECAT_STALE_LOCK`, `REVENUECAT_REQUEST_TIMEOUT`.
+
+### Limits of what is verified
+
+- Fixtures and the REST double only. No call was made to `api.revenuecat.com`.
+- HMAC was checked against the documented `t` + `.` + raw body algorithm, including a fixed test vector, not against a signature RevenueCat produced.
+- A local server checked the v2 path, the bearer header, pagination, a 404, and that `next_page` cannot leave the configured host.
+- With a real project and `REVENUECAT_ACCEPT_SANDBOX=true`, a sandbox purchase whose app user id is the Firebase uid should flip the plan through this path. That step has not been run.
+
+## API (Phase 1 through 12)
 
 Authentication on the routes below is `X-API-Key` or, when Firebase is enabled, `Authorization: Bearer`.
 Firebase callers need current consent before upload, explain, study-set creation, ask, and attempts.
@@ -583,6 +646,8 @@ Firebase callers need current consent before upload, explain, study-set creation
 |---|---|---|
 | `GET /actuator/health` | public | `{"status":"UP"}` |
 | `GET /api/v1/plans` | public | FREE and PRO limits, models and feature flags. No API key |
+| `POST /webhooks/revenuecat` | RevenueCat `Authorization` | not Firebase. Optional HMAC. 200 before REST. Duplicate event id is a no-op |
+| `POST /api/v1/billing/sync` | API key or Firebase | consent required. Re-reads REST and updates a REVENUECAT row. 429 after 6/minute. Does not overwrite MANUAL |
 | `GET /api/v1/me` | API key or Firebase | id, email, consent status, required versions. Works before consent |
 | `POST /api/v1/me/consent` | API key or Firebase | `{ageConfirmed15Plus, termsVersion, privacyVersion}`. False age or a wrong version is 422. Works before consent |
 | `GET /api/v1/usage` | `X-API-Key` | plan, daily used/remaining per counter, pages today, month-to-date USD against the cap, UTC reset times, plus the token totals |

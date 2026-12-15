@@ -43,14 +43,14 @@ class StudyGuideApplicationTests(
             SELECT table_name FROM information_schema.tables
             WHERE table_schema = 'public' AND table_name IN (
                 'app_user', 'api_key', 'llm_usage', 'job', 'job_event', 'study_set', 'document_chunk',
-                'entitlement', 'usage_daily'
+                'billing_event', 'entitlement', 'usage_daily'
             )
             ORDER BY 1
             """.trimIndent()
         ).query(String::class.java).list()
         assertEquals(
             listOf(
-                "api_key", "app_user", "document_chunk", "entitlement", "job", "job_event",
+                "api_key", "app_user", "billing_event", "document_chunk", "entitlement", "job", "job_event",
                 "llm_usage", "study_set", "usage_daily",
             ),
             tables,

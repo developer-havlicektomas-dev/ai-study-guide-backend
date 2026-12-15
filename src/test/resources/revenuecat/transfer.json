@@ -1,0 +1,13 @@
+{
+  "api_version": "1.0",
+  "event": {
+    "app_id": "app0123456789",
+    "environment": "{{ENVIRONMENT}}",
+    "event_timestamp_ms": 1658726405017,
+    "id": "{{EVENT_ID}}",
+    "store": "APP_STORE",
+    "transferred_from": ["{{FROM_ID}}"],
+    "transferred_to": ["{{TO_ID}}"],
+    "type": "TRANSFER"
+  }
+}

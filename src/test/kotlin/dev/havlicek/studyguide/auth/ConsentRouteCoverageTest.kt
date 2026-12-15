@@ -34,6 +34,8 @@ class ConsentRouteCoverageTest {
         )
         assertTrue(routes.any { it.method == "POST" && it.path == "/api/v1/dev/llm/ping" }, "scanner missed the dev ping: $routes")
         assertTrue(routes.any { it.method == "POST" && it.path == "/api/v1/dev/jobs/dummy" }, "scanner missed the dummy job: $routes")
+        assertTrue(routes.any { it.method == "POST" && it.path == "/api/v1/billing/sync" }, "scanner missed POST /billing/sync: $routes")
+        assertTrue(routes.any { it.method == "POST" && it.path == "/webhooks/revenuecat" }, "scanner missed the RevenueCat webhook: $routes")
 
         val mutating = routes.filter { it.method in MUTATING }
         assertTrue(mutating.isNotEmpty())

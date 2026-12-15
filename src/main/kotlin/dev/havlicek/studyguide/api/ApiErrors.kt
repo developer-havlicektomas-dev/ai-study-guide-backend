@@ -59,6 +59,7 @@ enum class ErrorCode(val status: HttpStatus, val title: String) {
     LLM_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "The AI provider is unavailable"),
     LLM_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "The AI provider did not answer in time"),
     LLM_BAD_RESPONSE(HttpStatus.BAD_GATEWAY, "The AI provider rejected or garbled the request"),
+    BILLING_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "The billing provider is unavailable"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
 
     /** RFC 9457 "type": a stable URI per code. */
@@ -201,6 +202,7 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
         415 -> ErrorCode.UNSUPPORTED_MEDIA
         422 -> ErrorCode.TOO_MANY_PAGES
         429 -> ErrorCode.RATE_LIMITED
+        502 -> ErrorCode.BILLING_UNAVAILABLE
         503 -> ErrorCode.LLM_UNAVAILABLE
         else -> if (status.is4xxClientError) ErrorCode.INVALID_REQUEST else ErrorCode.INTERNAL_ERROR
     }

@@ -46,17 +46,20 @@ object ConsentPaths {
         "POST" to Regex("^/api/v1/attempts/[^/]+/finish$"),
         "POST" to Regex("^/api/v1/dev/llm/ping$"),
         "POST" to Regex("^/api/v1/dev/jobs/dummy$"),
+        "POST" to Regex("^/api/v1/billing/sync$"),
     )
 
     /**
      * Mutating routes that do not send notes to a model: accepting the policy, cancelling a job,
-     * deleting a document, and the dev-only entitlement switch (off unless the flag is on).
+     * deleting a document, the dev-only entitlement switch (off unless the flag is on),
+     * and the RevenueCat webhook (it authenticates with its own header, not a user consent row).
      */
     private val exempt = listOf(
         "POST" to Regex("^/api/v1/me/consent$"),
         "POST" to Regex("^/api/v1/jobs/[^/]+/cancel$"),
         "DELETE" to Regex("^/api/v1/documents/[^/]+$"),
         "PUT" to Regex("^/api/v1/dev/entitlements/[^/]+$"),
+        "POST" to Regex("^/webhooks/revenuecat$"),
     )
 
     fun requires(method: String, path: String): Boolean = matches(rules, method, path)

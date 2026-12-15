@@ -41,6 +41,20 @@ data class ManualEntitlement(
     val expiresAt: Instant?,
 )
 
+/**
+ * A store-driven write. [store] and [environment] null keep the previous values on update
+ * and stay null on insert. A MANUAL row is never replaced; the dev route is the way to clear it.
+ */
+data class RevenueCatEntitlement(
+    val userId: UUID,
+    val plan: Plan,
+    val status: EntitlementStatus,
+    val store: String?,
+    val environment: String?,
+    val expiresAt: Instant?,
+    val rcCustomerId: String,
+)
+
 @Repository
 class EntitlementRepository(private val jdbc: JdbcClient) {
     /**
@@ -83,6 +97,46 @@ class EntitlementRepository(private val jdbc: JdbcClient) {
             .param("expiresAt", expires, Types.TIMESTAMP_WITH_TIMEZONE)
             .update()
         return find(write.userId) ?: error("entitlement row was not stored")
+    }
+
+    /**
+     * Inserts or updates a REVENUECAT row. Returns null when the existing row is MANUAL:
+     * the UPDATE's WHERE skips it, so a dev grant stays until someone writes MANUAL again
+     * (the dev route) or deletes the row. Store and environment null do not wipe a previous value.
+     */
+    fun upsertRevenueCat(write: RevenueCatEntitlement): Entitlement? {
+        val expires = write.expiresAt?.let { OffsetDateTime.ofInstant(it, ZoneOffset.UTC) }
+        val written = jdbc.sql(
+            """
+            INSERT INTO entitlement (
+                user_id, plan, source, status, store, environment, expires_at, rc_customer_id, updated_at
+            ) VALUES (
+                :userId, :plan, 'REVENUECAT', :status, :store, :environment, :expiresAt, :rcCustomerId, now()
+            )
+            ON CONFLICT (user_id) DO UPDATE SET
+                plan = EXCLUDED.plan,
+                source = 'REVENUECAT',
+                status = EXCLUDED.status,
+                store = COALESCE(EXCLUDED.store, entitlement.store),
+                environment = COALESCE(EXCLUDED.environment, entitlement.environment),
+                expires_at = EXCLUDED.expires_at,
+                rc_customer_id = EXCLUDED.rc_customer_id,
+                updated_at = now()
+            WHERE entitlement.source IS DISTINCT FROM 'MANUAL'
+            RETURNING user_id
+            """.trimIndent()
+        )
+            .param("userId", write.userId)
+            .param("plan", write.plan.name)
+            .param("status", write.status.name)
+            .param("store", write.store, Types.VARCHAR)
+            .param("environment", write.environment, Types.VARCHAR)
+            .param("expiresAt", expires, Types.TIMESTAMP_WITH_TIMEZONE)
+            .param("rcCustomerId", write.rcCustomerId)
+            .query(UUID::class.java)
+            .optional()
+            .orElse(null) ?: return null
+        return find(written)
     }
 
     private fun ResultSet.toEntitlement() = Entitlement(
