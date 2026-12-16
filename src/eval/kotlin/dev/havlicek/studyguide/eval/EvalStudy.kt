@@ -37,6 +37,7 @@ data class EvalConfig(
     val caseIds: List<String>?,
     val maxCases: Int?,
     val jobs: List<EvalJob>,
+    val embeddings: String,
     val reportDir: Path,
 ) {
     companion object {
@@ -60,6 +61,7 @@ data class EvalConfig(
                 caseIds = ids,
                 maxCases = max,
                 jobs = jobs,
+                embeddings = AskEmbeddings.mode(env("EVAL_EMBEDDINGS")),
                 reportDir = Path.of(env("EVAL_REPORT_DIR") ?: "build/eval-report"),
             )
         }
@@ -84,7 +86,6 @@ data class EvalConfig(
 
 fun main() {
     val config = EvalConfig.fromEnv()
-    val embeddings = System.getenv("EVAL_EMBEDDINGS")?.trim()?.ifEmpty { null } ?: "hash"
     val application = SpringApplication(StudyGuideApplication::class.java)
     val context = application.run(
         "--spring.main.web-application-type=none",
@@ -93,7 +94,7 @@ fun main() {
         "--studyguide.jobs.worker-count=0",
         "--studyguide.uploads.sweeper-enabled=false",
         "--studyguide.revenuecat.processor-enabled=false",
-        "--studyguide.ask.embeddings=$embeddings",
+        "--studyguide.ask.embeddings=${config.embeddings}",
     )
     try {
         val run = harness(context).run(config)

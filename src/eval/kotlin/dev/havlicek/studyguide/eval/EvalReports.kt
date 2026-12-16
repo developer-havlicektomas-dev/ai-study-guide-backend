@@ -38,21 +38,23 @@ object EvalReports {
         appendLine()
         appendLine("## Model × job")
         appendLine()
-        appendLine("| Model | Job | N | CER | WER | mustCover | Grounding | Judge | Grade \\|diff\\| | Verdict | Ask grounding | Ask language | Ask supported | p50 ms | p95 ms | Tokens in | Tokens out | Cost | Judge cost | Cost/case |")
-        appendLine("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        appendLine("Metric columns use paired cases only: a case counts when every model has an OK row for that job. **N all** and **Cost all** count every finished row, including a case another model did not finish.")
+        appendLine()
+        appendLine("| Model | Job | N paired | N all | CER | WER | mustCover | Grounding | Judge | Grade \\|diff\\| | Verdict | Ask grounded | Ask language | Ask supported | p50 ms | p95 ms | Tokens in | Tokens out | Cost (paired) | Cost all | Judge cost | Cost/case |")
+        appendLine("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         for (row in aggregates) {
             appendLine(
-                "| ${row.model} | ${row.job.name.lowercase()} | ${row.n} | ${pct(row.cer)} | ${pct(row.wer)} | ${pct(row.mustCover)} | ${pct(row.grounding)} | ${num(row.judgeMean)} | ${num(row.gradeAbsDiff)} | ${pct(row.verdictMatch)} | ${pct(row.askGrounding)} | ${pct(row.askLanguageOk)} | ${pct(row.askSupported)} | ${row.latencyP50 ?: "–"} | ${row.latencyP95 ?: "–"} | ${row.inputTokens} | ${row.outputTokens} | ${row.costUsd.money()} | ${row.judgeCostUsd.money()} | ${row.costPerCase?.money() ?: "–"} |",
+                "| ${row.model} | ${row.job.name.lowercase()} | ${row.n} | ${row.nAll} | ${pct(row.cer)} | ${pct(row.wer)} | ${pct(row.mustCover)} | ${pct(row.grounding)} | ${num(row.judgeMean)} | ${num(row.gradeAbsDiff)} | ${pct(row.verdictMatch)} | ${pct(row.askGrounded)} | ${pct(row.askLanguageOk)} | ${pct(row.askSupported)} | ${row.latencyP50 ?: "–"} | ${row.latencyP95 ?: "–"} | ${row.inputTokens} | ${row.outputTokens} | ${row.costUsd.money()} | ${row.costAll.money()} | ${row.judgeCostUsd.money()} | ${row.costPerCase?.money() ?: "–"} |",
             )
         }
         appendLine()
         appendLine("## Cases")
         appendLine()
         if (detailed) {
-            appendLine("| Case | Language | Kind | Model | Job | Status | CER | mustCover | Grounding | Judge | Grade \\|diff\\| | Verdict | Ask grounding | Ask language | Ask supported | Cost | Judge cost | Error | Snippet |")
+            appendLine("| Case | Language | Kind | Model | Job | Status | CER | mustCover | Grounding | Judge | Grade \\|diff\\| | Verdict | Ask grounded | Ask language | Ask supported | Cost | Judge cost | Error | Snippet |")
             appendLine("| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |")
         } else {
-            appendLine("| Case | Language | Kind | Model | Job | Status | CER | WER | mustCover | Grounding | Judge | Grade \\|diff\\| | Verdict | Ask grounding | Ask language | Ask supported | p50 | p95 | Tokens in | Tokens out | Cost | Judge cost |")
+            appendLine("| Case | Language | Kind | Model | Job | Status | CER | WER | mustCover | Grounding | Judge | Grade \\|diff\\| | Verdict | Ask grounded | Ask language | Ask supported | p50 | p95 | Tokens in | Tokens out | Cost | Judge cost |")
             appendLine("| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
         }
         for (case in run.cases) {
@@ -63,16 +65,36 @@ object EvalReports {
             }
         }
         appendLine()
+        val grades = gradeLines(run)
+        if (grades.isNotEmpty()) {
+            appendLine("## Grading")
+            appendLine()
+            appendLine("| Case | Model | Index | Expected score | Score | Expected verdict | Verdict |")
+            appendLine("| --- | --- | ---: | ---: | ---: | --- | --- |")
+            grades.forEach { appendLine(it) }
+            appendLine()
+        }
         appendLine("## Routing (advisory)")
         appendLine()
-        appendLine("FREE stays on gpt-6-luna unless luna is worse by more than 2 pp CER, 10 pp mustCover or grounding, 0.5 judge points, or 0.15 grading |diff|. PRO stays on gpt-6.1-terra unless luna is inside that tolerance and cheaper per case (answer cost, not judge cost). This does not change the app.")
+        appendLine("Comparison uses paired cases only (N paired): a case counts when every model has an OK row for that job. FREE stays on gpt-6-luna unless luna is worse by more than 2 pp CER, 10 pp mustCover or grounding, 0.5 judge points, or 0.15 grading |diff|. PRO stays on gpt-6.1-terra unless luna is inside that tolerance and cheaper per paired case (answer cost, not judge cost). This does not change the app.")
         appendLine()
-        appendLine("| Job | FREE | PRO | Why |")
-        appendLine("| --- | --- | --- | --- |")
+        appendLine("| Job | FREE | PRO | N paired | Why |")
+        appendLine("| --- | --- | --- | ---: | --- |")
         for (row in run.routing) {
-            appendLine("| ${row.job.name.lowercase()} | ${row.freeModel} | ${row.proModel} | ${escapeCell(row.reason)} |")
+            appendLine("| ${row.job.name.lowercase()} | ${row.freeModel} | ${row.proModel} | ${row.pairedN} | ${escapeCell(row.reason)} |")
         }
         appendLine()
+    }
+
+    private fun gradeLines(run: EvalRun): List<String> = buildList {
+        for (case in run.cases) {
+            val job = case.jobs.find { it.job == EvalJob.GRADE } ?: continue
+            for (answer in job.grades) {
+                add(
+                    "| ${escapeCell(case.caseId)} | ${case.model ?: "–"} | ${answer.index} | ${answer.expectedScore?.points() ?: "–"} | ${answer.score?.points() ?: "–"} | ${answer.expectedVerdict ?: "–"} | ${answer.verdict ?: "–"} |",
+                )
+            }
+        }
     }
 
     fun summaryJson(run: EvalRun, aggregates: List<JobAggregate>): String {
@@ -93,7 +115,8 @@ object EvalReports {
                 listOf(
                     "model" to jsonString(row.model),
                     "job" to jsonString(row.job.name),
-                    "n" to row.n.toString(),
+                    "nPaired" to row.n.toString(),
+                    "nAll" to row.nAll.toString(),
                     "cer" to jsonDouble(row.cer),
                     "wer" to jsonDouble(row.wer),
                     "mustCover" to jsonDouble(row.mustCover),
@@ -106,7 +129,7 @@ object EvalReports {
                     "judgeLanguage" to jsonDouble(row.judgeLanguage),
                     "gradeAbsDiff" to jsonDouble(row.gradeAbsDiff),
                     "verdictMatch" to jsonDouble(row.verdictMatch),
-                    "askGrounding" to jsonDouble(row.askGrounding),
+                    "askGrounded" to jsonDouble(row.askGrounded),
                     "askLanguageOk" to jsonDouble(row.askLanguageOk),
                     "askSupported" to jsonDouble(row.askSupported),
                     "latencyP50" to (row.latencyP50?.toString() ?: "null"),
@@ -114,6 +137,7 @@ object EvalReports {
                     "inputTokens" to row.inputTokens.toString(),
                     "outputTokens" to row.outputTokens.toString(),
                     "costUsd" to row.costUsd.money(),
+                    "costAll" to row.costAll.money(),
                     "judgeCostUsd" to row.judgeCostUsd.money(),
                     "costPerCase" to (row.costPerCase?.money() ?: "null"),
                 ),
@@ -125,6 +149,7 @@ object EvalReports {
                     "job" to jsonString(row.job.name),
                     "freeModel" to jsonString(row.freeModel),
                     "proModel" to jsonString(row.proModel),
+                    "pairedN" to row.pairedN.toString(),
                 ),
             )
         }
@@ -161,7 +186,18 @@ object EvalReports {
             "judgeLanguage" to jsonDouble(job.judgeLanguage),
             "gradeAbsDiff" to jsonDouble(job.gradeAbsDiff),
             "verdictMatch" to jsonDouble(job.verdictMatch),
-            "askGrounding" to jsonDouble(job.askGrounding),
+            "grades" to jsonArray(job.grades.map { grade ->
+                jsonObject(
+                    listOf(
+                        "index" to grade.index.toString(),
+                        "expectedScore" to (grade.expectedScore?.points() ?: "null"),
+                        "score" to (grade.score?.points() ?: "null"),
+                        "expectedVerdict" to jsonStringOrNull(grade.expectedVerdict),
+                        "verdict" to jsonStringOrNull(grade.verdict),
+                    ),
+                )
+            }),
+            "askGrounded" to jsonDouble(job.askGrounded),
             "askLanguageOk" to jsonDouble(job.askLanguageOk),
             "askSupported" to jsonDouble(job.askSupported),
             "latencyP50" to (TextMetrics.percentile(job.latencyMs, 0.50)?.toString() ?: "null"),
@@ -189,9 +225,9 @@ object EvalReports {
         val p50 = TextMetrics.percentile(job.latencyMs, 0.50)?.toString() ?: "–"
         val p95 = TextMetrics.percentile(job.latencyMs, 0.95)?.toString() ?: "–"
         return if (detailed) {
-            "| $id | $language | $kind | $model | ${job.job.name.lowercase()} | ${job.status.name} | ${pct(job.cer)} | ${pct(job.mustCover)} | ${pct(job.grounding)} | ${num(job.judgeMean)} | ${num(job.gradeAbsDiff)} | ${pct(job.verdictMatch)} | ${pct(job.askGrounding)} | ${pct(job.askLanguageOk)} | ${pct(job.askSupported)} | ${job.costUsd.money()} | ${job.judgeCostUsd.money()} | ${escapeCell(job.error ?: case.error)} | ${escapeCell(job.snippet)} |"
+            "| $id | $language | $kind | $model | ${job.job.name.lowercase()} | ${job.status.name} | ${pct(job.cer)} | ${pct(job.mustCover)} | ${pct(job.grounding)} | ${num(job.judgeMean)} | ${num(job.gradeAbsDiff)} | ${pct(job.verdictMatch)} | ${pct(job.askGrounded)} | ${pct(job.askLanguageOk)} | ${pct(job.askSupported)} | ${job.costUsd.money()} | ${job.judgeCostUsd.money()} | ${escapeCell(job.error ?: case.error)} | ${escapeCell(job.snippet)} |"
         } else {
-            "| $id | $language | $kind | $model | ${job.job.name.lowercase()} | ${job.status.name} | ${pct(job.cer)} | ${pct(job.wer)} | ${pct(job.mustCover)} | ${pct(job.grounding)} | ${num(job.judgeMean)} | ${num(job.gradeAbsDiff)} | ${pct(job.verdictMatch)} | ${pct(job.askGrounding)} | ${pct(job.askLanguageOk)} | ${pct(job.askSupported)} | $p50 | $p95 | ${job.inputTokens} | ${job.outputTokens} | ${job.costUsd.money()} | ${job.judgeCostUsd.money()} |"
+            "| $id | $language | $kind | $model | ${job.job.name.lowercase()} | ${job.status.name} | ${pct(job.cer)} | ${pct(job.wer)} | ${pct(job.mustCover)} | ${pct(job.grounding)} | ${num(job.judgeMean)} | ${num(job.gradeAbsDiff)} | ${pct(job.verdictMatch)} | ${pct(job.askGrounded)} | ${pct(job.askLanguageOk)} | ${pct(job.askSupported)} | $p50 | $p95 | ${job.inputTokens} | ${job.outputTokens} | ${job.costUsd.money()} | ${job.judgeCostUsd.money()} |"
         }
     }
 

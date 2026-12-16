@@ -71,6 +71,117 @@ class EvalMetricsTest {
     }
 
     @Test
+    fun `routing ignores a case the other model did not finish`() {
+        val paired = rows(lunaCer = 0.11, terraCer = 0.10, lunaCost = "0.01", terraCost = "0.05")
+        val extra = CaseRow(
+            "late",
+            "en",
+            "printed",
+            LlmDefaults.LUNA,
+            EvalStatus.OK,
+            listOf(JobRow(EvalJob.OCR, EvalStatus.OK, cer = 0.50, costUsd = BigDecimal("0.02"))),
+        )
+        val advice = RoutingAdvice.recommend(paired + extra).first { it.job == EvalJob.OCR }
+        assertEquals(1, advice.pairedN)
+        assertEquals(LlmDefaults.LUNA, advice.freeModel)
+        val table = Aggregates.table(paired + extra, listOf(LlmDefaults.LUNA, LlmDefaults.TERRA), listOf(EvalJob.OCR))
+        val luna = table.first { it.model == LlmDefaults.LUNA }
+        val terra = table.first { it.model == LlmDefaults.TERRA }
+        assertEquals(1, luna.n)
+        assertEquals(2, luna.nAll)
+        assertEquals(1, terra.n)
+        assertEquals(1, terra.nAll)
+        assertEquals(0.11, luna.cer)
+        assertEquals(BigDecimal("0.030000"), luna.costAll)
+    }
+
+    @Test
+    fun `hash embeddings mark ask NA and a grounded citation is scored on the extracted pages`() {
+        assertEquals("openai", AskEmbeddings.mode(null))
+        assertEquals("openai", AskEmbeddings.mode("  "))
+        assertFalse(AskEmbeddings.usesApi("hash"))
+        val skipped = JobRow(EvalJob.ASK, EvalStatus.NA, error = AskEmbeddings.HASH_NOTE)
+        assertNull(skipped.askGrounded)
+        assertEquals(AskEmbeddings.HASH_NOTE, skipped.error)
+
+        val extracted = "Photosynthesis happens in the chloroplast of the leaf."
+        val expected = "Photosynthesis happenx in the chloroplast of the leaf."
+        assertNull(dev.havlicek.studyguide.study.QuoteLocator.locate(expected, extracted))
+        val rate = AskGrounding.rate(
+            listOf(AskHit(fromNotes = true, quotes = listOf(extracted))),
+            extracted,
+        )
+        assertEquals(1.0, rate)
+        val mixed = AskGrounding.rate(
+            listOf(
+                AskHit(fromNotes = true, quotes = listOf(extracted)),
+                AskHit(fromNotes = false, quotes = emptyList()),
+            ),
+            extracted,
+        )
+        assertEquals(0.5, mixed)
+    }
+
+    @Test
+    fun `grading numbers are in both reports and question text stays out of the summary`(@TempDir dir: Path) {
+        val question = "SENTINEL_QUESTION_WHERE_IS_IT"
+        val run = EvalRun(
+            startedAt = "2026-12-16T00:00:00Z",
+            gitSha = "abc123",
+            models = listOf(LlmDefaults.LUNA),
+            judgeModel = LlmDefaults.TERRA,
+            capUsd = BigDecimal("0.10"),
+            spentUsd = BigDecimal("0.01"),
+            stopped = false,
+            jobs = listOf(EvalJob.GRADE),
+            cases = listOf(
+                CaseRow(
+                    caseId = "case-1",
+                    language = "en",
+                    kind = "pasted",
+                    model = LlmDefaults.LUNA,
+                    status = EvalStatus.OK,
+                    jobs = listOf(
+                        JobRow(
+                            job = EvalJob.GRADE,
+                            status = EvalStatus.OK,
+                            gradeAbsDiff = 1.0,
+                            verdictMatch = 0.0,
+                            grades = listOf(
+                                GradeAnswer(
+                                    index = 0,
+                                    expectedScore = BigDecimal("0.0000"),
+                                    score = BigDecimal("1.0000"),
+                                    expectedVerdict = "INCORRECT",
+                                    verdict = "CORRECT",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            routing = RoutingAdvice.recommend(emptyList(), listOf(LlmDefaults.LUNA)),
+        )
+        EvalReports.write(run, dir)
+        val detailed = Files.readString(dir.resolve("report.md"))
+        val summaryMd = Files.readString(dir.resolve("summary.md"))
+        val summaryJson = Files.readString(dir.resolve("summary.json"))
+        assertTrue(detailed.contains("| case-1 | ${LlmDefaults.LUNA} | 0 | 0.0000 | 1.0000 | INCORRECT | CORRECT |"))
+        assertTrue(summaryMd.contains("| case-1 | ${LlmDefaults.LUNA} | 0 | 0.0000 | 1.0000 | INCORRECT | CORRECT |"))
+        assertTrue(summaryJson.contains("\"index\":0"))
+        assertTrue(summaryJson.contains("\"expectedScore\":0.0000"))
+        assertTrue(summaryJson.contains("\"score\":1.0000"))
+        assertTrue(summaryJson.contains("\"expectedVerdict\":\"INCORRECT\""))
+        assertTrue(summaryJson.contains("\"verdict\":\"CORRECT\""))
+        assertFalse(detailed.contains(question))
+        assertFalse(summaryMd.contains(question))
+        assertFalse(summaryJson.contains(question))
+        assertTrue(detailed.contains("N paired"))
+        assertTrue(detailed.contains("N all"))
+        assertTrue(summaryMd.contains("N all"))
+    }
+
+    @Test
     fun `the spend cap stops on the call that would pass it and still writes the report`(@TempDir dir: Path) {
         val cap = SpendCap(BigDecimal("0.10"))
         val played = cap.play(

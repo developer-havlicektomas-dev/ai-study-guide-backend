@@ -130,9 +130,9 @@ What it measures, for each case and each model:
 | OCR | Character error rate (and word error rate) against `expectedText`, after NFC and whitespace collapsing. Case and diacritics count. |
 | Study generation | Share of `mustCover` facts found in the study (substring, otherwise one yes/no from the judge). Grounding is quotes [QuoteLocator](src/main/kotlin/dev/havlicek/studyguide/study/NoteText.kt) still finds in the expected text when that file exists, else in the extracted text. A fixed judge scores the quiz 1–5. |
 | Grading | Mean absolute difference from `expectedScore`, and whether the verdict matches `Verdicts` (`0.8` correct, `0.4` partial). |
-| Ask | Citation grounding, whether the answer is in the case language, and a judge yes/no that the cited text supports the answer. |
+| Ask | **Ask grounded**: the share of questions answered from the notes (not the general-knowledge fallback) that have at least one citation [QuoteLocator](src/main/kotlin/dev/havlicek/studyguide/study/NoteText.kt) finds in the extracted pages. Citations are the stored chunk text, so this does not use `expectedText`; OCR quality stays on CER. The judge's supported rate is separate. Also whether the answer is in the case language. |
 
-Latency p50/p95, tokens and USD come from the gateway's `TokenUsage` and `CostCalculator`. Judge calls are costed separately. The judge model is the same for every answer model (`EVAL_JUDGE_MODEL`, default `gpt-6.1-terra`, effort low). Embeddings default to `hash` (`EVAL_EMBEDDINGS=openai` uses the API).
+Latency p50/p95, tokens and USD come from the gateway's `TokenUsage` and `CostCalculator`. Judge calls are costed separately. The judge model is the same for every answer model (`EVAL_JUDGE_MODEL`, default `gpt-6.1-terra`, effort low). Embeddings default to `openai` (`text-embedding-3-small`, about $0.000002 per case). `EVAL_EMBEDDINGS=hash` does not call the embeddings API; ask is recorded as NA with the note `ask needs EVAL_EMBEDDINGS=openai`, because hash vectors do not pass the similarity gate.
 
 The spend cap is `EVAL_MAX_USD` (default `0.10`). Before each call the run refuses when spent plus the estimate (input size and the profile's `maxOutputTokens`, at the app's prices) would go over the cap. The rest of the run is `SKIPPED_BUDGET` and the report still says `stopped at $X of $Y cap`. `EVAL_CASES` (comma-separated ids) and `EVAL_MAX_CASES` limit the set. `EVAL_JOBS` defaults to `ocr,generate,grade,ask`. `EVAL_MODELS` defaults to `gpt-6-luna,gpt-6.1-terra`.
 
@@ -157,7 +157,9 @@ notes: "blurry, phone photo"
 
 Input is `page-01.jpg`, `page-02.png`, … or `input.pdf` or `input.txt`. Unknown keys are ignored. A missing optional key leaves that metric blank. A broken case is an error row and the run continues.
 
-The routing block is advisory. FREE stays on luna unless luna is worse by more than 2 percentage points of OCR CER, 10 points of mustCover or grounding, 0.5 judge points, or 0.15 of grading absolute difference. PRO stays on terra unless luna is inside that tolerance and cheaper per case. The app's defaults are not changed.
+The routing block is advisory and uses paired cases only: a case counts for a job when every model has an OK row for that job. The routing table shows that paired N. The model × job table uses the same paired rows for its metric columns, and labels **N all** and **Cost all** for every finished row. FREE stays on luna unless luna is worse by more than 2 percentage points of OCR CER, 10 points of mustCover or grounding, 0.5 judge points, or 0.15 of grading absolute difference. PRO stays on terra unless luna is inside that tolerance and cheaper per paired case. The app's defaults are not changed.
+
+`report.md` lists each free-text grade: case id, answer index, expected score, model score, expected verdict, model verdict. `summary.md` and `summary.json` include those numbers and omit the question and the answer.
 
 The judge is a strict JSON call through `LlmGateway`, not Spring AI's `FactCheckingEvaluator`. Those evaluators call the chat model directly, so they would skip the model pin, the usage ledger and this cap. The pin is `EvalModelPin`: it replaces `ModelProfile.model` for the current thread and keeps the job's effort, max output tokens and timeout. Embeddings are not pinned.
 
@@ -236,7 +238,7 @@ Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/referen
 | `EVAL_CASES` | `evalStudy` | optional comma-separated case ids |
 | `EVAL_MAX_CASES` | `evalStudy` | optional limit after `EVAL_CASES` |
 | `EVAL_JOBS` | `evalStudy` | default `ocr,generate,grade,ask` |
-| `EVAL_EMBEDDINGS` | `evalStudy` | default `hash`. `openai` calls the embeddings API |
+| `EVAL_EMBEDDINGS` | `evalStudy` | default `openai` (`text-embedding-3-small`). `hash` skips ask and records NA |
 | `UPLOAD_SWEEPER_ENABLED` | upload sweeper | default `true`. The eval process sets it false |
 | `REVENUECAT_PROCESSOR_ENABLED` | billing poller | default `true`. The eval process sets it false |
 | `FIREBASE_PROJECT_ID` | Firebase ID tokens | empty disables JWT auth (API keys only). Not a secret. Example: `ai-study-guide-ddcc5` |

@@ -58,6 +58,8 @@ import kotlin.math.max
  * preflight (StudyGenerator owns that loop) sized from the real window count times maxOutputTokens.
  * Judge calls use the ASK profile (effort low, 2048 output tokens) under a nested pin for
  * [EvalConfig.judgeModel]. There is no JUDGE ledger operation; the report splits judge cost itself.
+ * Ask grounded checks citations against the extracted pages. `EVAL_EMBEDDINGS=hash` records ask as NA
+ * and does not call the model.
  * Spring AI's evaluators call the chat model directly and would skip the pin, the guard and this cap,
  * so the judge is [LlmGateway.structured] instead.
  */
@@ -308,20 +310,29 @@ class EvalHarness(
         val diffs = mutableListOf<Double>()
         var matches = 0
         var comparable = 0
-        pending.zip(items).forEach { (pendingItem, item) ->
-            val grade = byId[pendingItem.questionId] ?: return@forEach
-            val expected = item.expectedScore ?: return@forEach
-            val expectedScore = BigDecimal.valueOf(expected).setScale(4, RoundingMode.HALF_UP)
-            diffs += grade.score.subtract(expectedScore).abs().toDouble()
-            val expectedVerdict = Verdicts.of(expectedScore, grading.correctAt, grading.partialAt)
-            if (grade.verdict == expectedVerdict) matches++
-            comparable++
+        val details = pending.zip(items).mapIndexed { index, (pendingItem, item) ->
+            val grade = byId[pendingItem.questionId]
+            val expectedScore = item.expectedScore?.let { BigDecimal.valueOf(it).setScale(4, RoundingMode.HALF_UP) }
+            val expectedVerdict = expectedScore?.let { Verdicts.of(it, grading.correctAt, grading.partialAt) }
+            if (grade != null && expectedScore != null && expectedVerdict != null) {
+                diffs += grade.score.subtract(expectedScore).abs().toDouble()
+                if (grade.verdict == expectedVerdict) matches++
+                comparable++
+            }
+            GradeAnswer(
+                index = index,
+                expectedScore = expectedScore,
+                score = grade?.score,
+                expectedVerdict = expectedVerdict?.name,
+                verdict = grade?.verdict?.name,
+            )
         }
         return JobRow(
             job = EvalJob.GRADE,
             status = EvalStatus.OK,
             gradeAbsDiff = TextMetrics.mean(diffs),
             verdictMatch = TextMetrics.ratio(matches, comparable),
+            grades = details,
             latencyMs = usage.latency,
             inputTokens = usage.input,
             outputTokens = usage.output,
@@ -331,6 +342,9 @@ class EvalHarness(
     }
 
     private fun askRow(case: LoadedCase, pages: List<String>, extracted: Extracted, config: EvalConfig, cap: SpendCap): JobRow {
+        if (!AskEmbeddings.usesApi(config.embeddings)) {
+            return JobRow(EvalJob.ASK, EvalStatus.NA, error = AskEmbeddings.HASH_NOTE)
+        }
         val questions = case.questionsForAsk()
         if (questions.isEmpty()) return JobRow(EvalJob.ASK, EvalStatus.NA)
         if (extracted.error != null || pages.isEmpty()) return JobRow(EvalJob.ASK, EvalStatus.ERROR, error = extracted.error ?: "no text")
@@ -342,12 +356,12 @@ class EvalHarness(
         }
         var usage = embedUsage
         var judge = JudgeScore()
-        val groundingHits = mutableListOf<Boolean>()
         val languageHits = mutableListOf<Boolean>()
         val supportInputs = mutableListOf<SupportInput>()
-        val reference = case.expectedText ?: pages.joinToString("\n\n")
+        val hits = mutableListOf<AskHit>()
+        val extractedText = pages.joinToString("\n\n")
         for (question in questions) {
-            val inputTokens = max(1, (question.length + reference.length) / 4)
+            val inputTokens = max(1, (question.length + extractedText.length) / 4)
             gate(cap, estimate(LlmJob.ASK, inputTokens))
             val since = clock()
             val answer = try {
@@ -365,23 +379,16 @@ class EvalHarness(
                 cost = callCost,
                 latency = listOf(answer.embedLatencyMs, answer.latencyMs),
             )
-            if (answer.citations.isEmpty()) {
-                groundingHits += false
-            } else {
-                answer.citations.forEach { citation ->
-                    groundingHits += dev.havlicek.studyguide.study.QuoteLocator.locate(reference, citation.quote) != null
-                }
-            }
+            hits += AskHit(fromNotes = answer.grounded, quotes = answer.citations.map { it.quote })
             languageHits += AskLanguage.detect(answer.text) == language
             supportInputs += SupportInput(supportInputs.size, question, answer.text, answer.citations.joinToString("\n") { it.quote })
         }
         val supported = support(supportInputs, config.judgeModel, cap)
         judge = supported
-        val grounded = if (groundingHits.isEmpty()) null else groundingHits.count { it }.toDouble() / groundingHits.size
         return JobRow(
             job = EvalJob.ASK,
             status = EvalStatus.OK,
-            askGrounding = grounded,
+            askGrounded = AskGrounding.rate(hits, extractedText),
             askLanguageOk = TextMetrics.ratio(languageHits.count { it }, languageHits.size),
             askSupported = judge.rate,
             latencyMs = usage.latency + judge.latency,

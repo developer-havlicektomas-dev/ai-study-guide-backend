@@ -31,17 +31,19 @@ object RoutingAdvice {
                     job,
                     luna,
                     terra,
+                    0,
                     "Needs both $luna and $terra in EVAL_MODELS. Keep the defaults.",
                 )
             }
-            val left = Aggregates.of(cases, luna, job)
-            val right = Aggregates.of(cases, terra, job)
-            if (left.n == 0 || right.n == 0) {
-                return@map RoutingRow(job, luna, terra, "No finished rows for both models. Keep the defaults.")
+            val left = Aggregates.comparison(cases, luna, job, models)
+            val right = Aggregates.comparison(cases, terra, job, models)
+            val pairedN = left.n
+            if (pairedN == 0 || right.n == 0) {
+                return@map RoutingRow(job, luna, terra, pairedN, "No paired cases for both models. Keep the defaults.")
             }
             val gaps = gaps(job, left, right)
             if (gaps.isEmpty()) {
-                return@map RoutingRow(job, luna, terra, "No comparable metric for this job. Keep the defaults.")
+                return@map RoutingRow(job, luna, terra, pairedN, "No comparable metric for this job. Keep the defaults.")
             }
             val worse = gaps.filter { it.worse }
             val free = if (worse.isEmpty()) luna else terra
@@ -58,7 +60,7 @@ object RoutingAdvice {
                 !cheaper -> "$terra stays: $luna is not cheaper per case"
                 else -> "$luna is inside the tolerance and cheaper per case"
             }
-            RoutingRow(job, free, pro, "FREE: $freeWhy. PRO: $proWhy.")
+            RoutingRow(job, free, pro, pairedN, "FREE: $freeWhy. PRO: $proWhy. N paired=$pairedN.")
         }
     }
 
@@ -71,7 +73,7 @@ object RoutingAdvice {
         )
         EvalJob.GRADE -> listOf(Gap("grade |diff|", lowerIsWorse(luna.gradeAbsDiff, terra.gradeAbsDiff, GRADE_GAP)))
         EvalJob.ASK -> listOf(
-            Gap("grounding", higherIsWorse(luna.askGrounding, terra.askGrounding, GROUNDING_GAP)),
+            Gap("Ask grounded", higherIsWorse(luna.askGrounded, terra.askGrounded, GROUNDING_GAP)),
             Gap("supported", higherIsWorse(luna.askSupported, terra.askSupported, COVER_GAP)),
         )
     }.filter { it.applicable }
@@ -93,42 +95,67 @@ object RoutingAdvice {
 }
 
 object Aggregates {
-    fun of(cases: List<CaseRow>, model: String, job: EvalJob): JobAggregate {
-        val rows = cases.filter { it.model == model }.mapNotNull { row -> row.jobs.find { it.job == job && it.status == EvalStatus.OK } }
-        val cost = rows.map { it.costUsd }.moneySum()
-        val judge = rows.map { it.judgeCostUsd }.moneySum()
-        val n = rows.size
+    /**
+     * Case ids where every model in [models] has an OK row for [job].
+     * Routing and the metric columns use this set. A model that stopped early does not pull the other model's extra cases into the comparison.
+     */
+    fun pairedIds(cases: List<CaseRow>, models: List<String>, job: EvalJob): Set<String> {
+        if (models.isEmpty()) return emptySet()
+        return models.map { model -> okCaseIds(cases, model, job) }.reduce { left, right -> left.intersect(right) }
+    }
+
+    /** Metric columns are the paired rows. [JobAggregate.nAll] and [JobAggregate.costAll] keep every finished row. */
+    fun comparison(cases: List<CaseRow>, model: String, job: EvalJob, models: List<String>): JobAggregate {
+        val ids = pairedIds(cases, models, job)
+        return aggregate(model, job, okRows(cases, model, job, ids), okRows(cases, model, job, null))
+    }
+
+    fun table(cases: List<CaseRow>, models: List<String>, jobs: List<EvalJob>): List<JobAggregate> =
+        models.flatMap { model -> jobs.map { job -> comparison(cases, model, job, models) } }
+
+    private fun okCaseIds(cases: List<CaseRow>, model: String, job: EvalJob): Set<String> =
+        cases.filter { it.model == model }
+            .filter { row -> row.jobs.any { it.job == job && it.status == EvalStatus.OK } }
+            .map { it.caseId }
+            .toSet()
+
+    private fun okRows(cases: List<CaseRow>, model: String, job: EvalJob, ids: Set<String>?): List<JobRow> =
+        cases.filter { it.model == model && (ids == null || it.caseId in ids) }
+            .mapNotNull { row -> row.jobs.find { it.job == job && it.status == EvalStatus.OK } }
+
+    private fun aggregate(model: String, job: EvalJob, paired: List<JobRow>, all: List<JobRow>): JobAggregate {
+        val cost = paired.map { it.costUsd }.moneySum()
+        val n = paired.size
         return JobAggregate(
             model = model,
             job = job,
             n = n,
-            cer = TextMetrics.mean(rows.mapNotNull { it.cer }),
-            wer = TextMetrics.mean(rows.mapNotNull { it.wer }),
-            mustCover = TextMetrics.mean(rows.mapNotNull { it.mustCover }),
-            grounding = TextMetrics.mean(rows.mapNotNull { it.grounding }),
-            judgeMean = TextMetrics.mean(rows.mapNotNull { it.judgeMean }),
-            judgeCorrect = TextMetrics.mean(rows.mapNotNull { it.judgeCorrect }),
-            judgeUnambiguous = TextMetrics.mean(rows.mapNotNull { it.judgeUnambiguous }),
-            judgeGrounded = TextMetrics.mean(rows.mapNotNull { it.judgeGrounded }),
-            judgeDistractors = TextMetrics.mean(rows.mapNotNull { it.judgeDistractors }),
-            judgeLanguage = TextMetrics.mean(rows.mapNotNull { it.judgeLanguage }),
-            gradeAbsDiff = TextMetrics.mean(rows.mapNotNull { it.gradeAbsDiff }),
-            verdictMatch = TextMetrics.mean(rows.mapNotNull { it.verdictMatch }),
-            askGrounding = TextMetrics.mean(rows.mapNotNull { it.askGrounding }),
-            askLanguageOk = TextMetrics.mean(rows.mapNotNull { it.askLanguageOk }),
-            askSupported = TextMetrics.mean(rows.mapNotNull { it.askSupported }),
-            latencyP50 = TextMetrics.percentile(rows.flatMap { it.latencyMs }, 0.50),
-            latencyP95 = TextMetrics.percentile(rows.flatMap { it.latencyMs }, 0.95),
-            inputTokens = rows.sumOf { it.inputTokens.toLong() },
-            outputTokens = rows.sumOf { it.outputTokens.toLong() },
+            nAll = all.size,
+            cer = TextMetrics.mean(paired.mapNotNull { it.cer }),
+            wer = TextMetrics.mean(paired.mapNotNull { it.wer }),
+            mustCover = TextMetrics.mean(paired.mapNotNull { it.mustCover }),
+            grounding = TextMetrics.mean(paired.mapNotNull { it.grounding }),
+            judgeMean = TextMetrics.mean(paired.mapNotNull { it.judgeMean }),
+            judgeCorrect = TextMetrics.mean(paired.mapNotNull { it.judgeCorrect }),
+            judgeUnambiguous = TextMetrics.mean(paired.mapNotNull { it.judgeUnambiguous }),
+            judgeGrounded = TextMetrics.mean(paired.mapNotNull { it.judgeGrounded }),
+            judgeDistractors = TextMetrics.mean(paired.mapNotNull { it.judgeDistractors }),
+            judgeLanguage = TextMetrics.mean(paired.mapNotNull { it.judgeLanguage }),
+            gradeAbsDiff = TextMetrics.mean(paired.mapNotNull { it.gradeAbsDiff }),
+            verdictMatch = TextMetrics.mean(paired.mapNotNull { it.verdictMatch }),
+            askGrounded = TextMetrics.mean(paired.mapNotNull { it.askGrounded }),
+            askLanguageOk = TextMetrics.mean(paired.mapNotNull { it.askLanguageOk }),
+            askSupported = TextMetrics.mean(paired.mapNotNull { it.askSupported }),
+            latencyP50 = TextMetrics.percentile(paired.flatMap { it.latencyMs }, 0.50),
+            latencyP95 = TextMetrics.percentile(paired.flatMap { it.latencyMs }, 0.95),
+            inputTokens = paired.sumOf { it.inputTokens.toLong() },
+            outputTokens = paired.sumOf { it.outputTokens.toLong() },
             costUsd = cost,
-            judgeCostUsd = judge,
+            costAll = all.map { it.costUsd }.moneySum(),
+            judgeCostUsd = paired.map { it.judgeCostUsd }.moneySum(),
             costPerCase = if (n == 0) null else cost.divide(BigDecimal(n), 6, RoundingMode.HALF_UP),
         )
     }
-
-    fun table(cases: List<CaseRow>, models: List<String>, jobs: List<EvalJob>): List<JobAggregate> =
-        models.flatMap { model -> jobs.map { job -> of(cases, model, job) } }
 }
 
 /** Share of quotes [QuoteLocator] still finds. Dropped quotes count in the denominator and not the numerator. */

@@ -61,7 +61,9 @@ data class JobRow(
     val judgeLanguage: Double? = null,
     val gradeAbsDiff: Double? = null,
     val verdictMatch: Double? = null,
-    val askGrounding: Double? = null,
+    /** Numbers only. Question and answer text are never stored here. */
+    val grades: List<GradeAnswer> = emptyList(),
+    val askGrounded: Double? = null,
     val askLanguageOk: Double? = null,
     val askSupported: Double? = null,
     val latencyMs: List<Int> = emptyList(),
@@ -87,10 +89,20 @@ data class CaseRow(
     val error: String? = null,
 )
 
+/** One free-text grade. Scores and verdict names only, so a summary can print it. */
+data class GradeAnswer(
+    val index: Int,
+    val expectedScore: BigDecimal?,
+    val score: BigDecimal?,
+    val expectedVerdict: String?,
+    val verdict: String?,
+)
+
 data class RoutingRow(
     val job: EvalJob,
     val freeModel: String,
     val proModel: String,
+    val pairedN: Int,
     val reason: String,
 )
 
@@ -110,7 +122,10 @@ data class EvalRun(
 data class JobAggregate(
     val model: String,
     val job: EvalJob,
+    /** Cases where every configured model has an OK row for this job. */
     val n: Int,
+    /** Every OK row for this model and job, including cases another model did not finish. */
+    val nAll: Int,
     val cer: Double?,
     val wer: Double?,
     val mustCover: Double?,
@@ -123,19 +138,25 @@ data class JobAggregate(
     val judgeLanguage: Double?,
     val gradeAbsDiff: Double?,
     val verdictMatch: Double?,
-    val askGrounding: Double?,
+    val askGrounded: Double?,
     val askLanguageOk: Double?,
     val askSupported: Double?,
     val latencyP50: Int?,
     val latencyP95: Int?,
     val inputTokens: Long,
     val outputTokens: Long,
+    /** Answer cost of the paired rows. */
     val costUsd: BigDecimal,
+    /** Answer cost of every OK row, including unpaired cases. */
+    val costAll: BigDecimal,
     val judgeCostUsd: BigDecimal,
     val costPerCase: BigDecimal?,
 )
 
 fun BigDecimal.money(): String = setScale(6, RoundingMode.HALF_UP).toPlainString()
+
+/** Grading scores are on a 0–1 scale with four decimal places, matching [dev.havlicek.studyguide.grading.Verdicts]. */
+fun BigDecimal.points(): String = setScale(4, RoundingMode.HALF_UP).toPlainString()
 
 fun List<BigDecimal>.moneySum(): BigDecimal =
     fold(BigDecimal.ZERO) { acc, value -> acc.add(value) }.setScale(6, RoundingMode.HALF_UP)
