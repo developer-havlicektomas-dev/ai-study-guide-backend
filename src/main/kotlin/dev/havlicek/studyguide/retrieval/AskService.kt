@@ -10,7 +10,9 @@ import dev.havlicek.studyguide.llm.EmbedRequest
 import dev.havlicek.studyguide.llm.LlmGateway
 import dev.havlicek.studyguide.llm.LlmJob
 import dev.havlicek.studyguide.llm.LlmRequest
+import dev.havlicek.studyguide.llm.ModelProfile
 import dev.havlicek.studyguide.llm.ModelProfiles
+import dev.havlicek.studyguide.llm.Plan
 import dev.havlicek.studyguide.plans.PlanFeature
 import dev.havlicek.studyguide.plans.PlanGuard
 import dev.havlicek.studyguide.plans.QuotaCounter
@@ -49,6 +51,29 @@ data class AskCitation(
         "AskCitation(documentId=$documentId, pageNo=$pageNo, start=$start, end=$end, chars=${quote.length})"
 }
 
+/**
+ * The same retrieval and prompts as the SSE path, returned as one completion.
+ * Daily ask slots stay on the HTTP path. The model call still goes through [dev.havlicek.studyguide.llm.LlmGateway].
+ * [toString] omits the answer and the quotes.
+ */
+data class AskCompletion(
+    val text: String,
+    val citations: List<AskCitation>,
+    val grounded: Boolean,
+    val language: String,
+    val model: String,
+    val inputTokens: Int,
+    val outputTokens: Int,
+    val reasoningTokens: Int,
+    val costUsd: BigDecimal,
+    val latencyMs: Int,
+    val embedCostUsd: BigDecimal,
+    val embedLatencyMs: Int,
+) {
+    override fun toString(): String =
+        "AskCompletion(language=$language, grounded=$grounded, citations=${citations.size}, model=$model, chars=${text.length})"
+}
+
 /** Final `done` payload. Token counts match the ASK ledger row. [citations] is empty on the fallback path. */
 data class AskDone(
     val model: String,
@@ -79,7 +104,76 @@ class AskService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
+    /**
+     * Retrieval plus one non-streaming answer. The prompts, the similarity gate and the citations
+     * match [stream]. There is no daily slot here: the HTTP path still opens one before it calls [retrieve].
+     */
+    fun answer(userId: UUID, plan: Plan, body: AskRequest?): AskCompletion {
+        val checked = check(userId, body)
+        val prepared = retrieve(userId, plan, checked)
+        val result = gateway.complete(prepared.request)
+        val text = prepared.preamble?.let { it + result.text } ?: result.text
+        log.info(
+            "ask user={} documents={} language={} grounded={} retrieved={} kept={} flagged={} topSimilarity={} model={}",
+            userId,
+            checked.documentIds.size,
+            prepared.language,
+            prepared.grounded,
+            prepared.retrieved,
+            prepared.citations.size,
+            prepared.flagged,
+            prepared.topSimilarity?.let { "%.3f".format(it) } ?: "none",
+            result.model,
+        )
+        return AskCompletion(
+            text = text,
+            citations = prepared.citations,
+            grounded = prepared.grounded,
+            language = prepared.language,
+            model = result.model,
+            inputTokens = result.usage.inputTokens,
+            outputTokens = result.usage.outputTokens,
+            reasoningTokens = result.usage.reasoningTokens,
+            costUsd = result.costUsd,
+            latencyMs = result.latencyMs,
+            embedCostUsd = prepared.embedCostUsd,
+            embedLatencyMs = prepared.embedLatencyMs,
+        )
+    }
+
     fun stream(userId: UUID, request: HttpServletRequest, body: AskRequest?): SseEmitter {
+        val checked = check(userId, body)
+        val plan = planGuard.resolve(userId, request)
+        val ticket = planGuard.open(userId, request, plan, setOf(PlanFeature.QA), QuotaCounter.ASK, 1)
+        // Spend and the daily slot are taken before embed. A kill switch is still a normal HTTP error.
+        val prepared = try {
+            retrieve(userId, plan, checked)
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
+        val flux = try {
+            gateway.stream(prepared.request).doOnError { ticket.release() }
+        } catch (e: Exception) {
+            ticket.release()
+            throw e
+        }
+        log.info(
+            "ask user={} documents={} language={} grounded={} retrieved={} kept={} flagged={} topSimilarity={} model={}",
+            userId,
+            checked.documentIds.size,
+            prepared.language,
+            prepared.grounded,
+            prepared.retrieved,
+            prepared.citations.size,
+            prepared.flagged,
+            prepared.topSimilarity?.let { "%.3f".format(it) } ?: "none",
+            prepared.profile.model,
+        )
+        return AskStreams.open(flux, prepared.profile, costs, json, userId, prepared.citations, prepared.preamble)
+    }
+
+    private fun check(userId: UUID, body: AskRequest?): CheckedAsk {
         val question = body?.question?.trim().orEmpty()
         if (question.isEmpty()) throw ApiException(ErrorCode.INVALID_REQUEST, "question is required")
         if (question.length > MAX_QUESTION_CHARS) {
@@ -100,22 +194,12 @@ class AskService(
             }
         }
         val language = AskLanguage.resolve(body?.language, question)
-        val languageName = StudyLanguage.languageName(language)
-        val plan = planGuard.resolve(userId, request)
-        val ticket = planGuard.open(userId, request, plan, setOf(PlanFeature.QA), QuotaCounter.ASK, 1)
-        // Spend and the daily slot are taken before embed. A kill switch is still a normal HTTP error.
-        val embedded = try {
-            gateway.embed(EmbedRequest(userId, plan, listOf(question)))
-        } catch (e: Exception) {
-            ticket.release()
-            throw e
-        }
-        val retrieved = try {
-            chunks.search(userId, documentIds, embedded.vectors.single(), props.topK)
-        } catch (e: Exception) {
-            ticket.release()
-            throw e
-        }
+        return CheckedAsk(question, documentIds, language, StudyLanguage.languageName(language))
+    }
+
+    private fun retrieve(userId: UUID, plan: Plan, checked: CheckedAsk): PreparedAsk {
+        val embedded = gateway.embed(EmbedRequest(userId, plan, listOf(checked.question)))
+        val retrieved = chunks.search(userId, checked.documentIds, embedded.vectors.single(), props.topK)
         val top = retrieved.firstOrNull()?.similarity
         val grounded = notesAreSufficient(top, props.minSimilarity)
         val kept = if (grounded) retrieved.filter { notesAreSufficient(it.similarity, props.minSimilarity) } else emptyList()
@@ -126,8 +210,8 @@ class AskService(
                 userId = userId,
                 plan = plan,
                 job = LlmJob.ASK,
-                systemText = AskPrompts.system(languageName),
-                userText = AskPrompts.ask(question, languageName, AskPrompts.excerpts(kept)),
+                systemText = AskPrompts.system(checked.languageName),
+                userText = AskPrompts.ask(checked.question, checked.languageName, AskPrompts.excerpts(kept)),
             )
         } else {
             LlmRequest(
@@ -135,33 +219,48 @@ class AskService(
                 plan = plan,
                 job = LlmJob.ASK,
                 systemText = AskPrompts.fallbackSystem(),
-                userText = AskPrompts.fallback(question, languageName),
+                userText = AskPrompts.fallback(checked.question, checked.languageName),
             )
-        }
-        val flux = try {
-            gateway.stream(llm).doOnError { ticket.release() }
-        } catch (e: Exception) {
-            ticket.release()
-            throw e
         }
         val citations = kept.map { chunk ->
             AskCitation(chunk.documentId, chunk.pageNo, chunk.start, chunk.end, chunk.quote)
         }
-        val preamble = if (grounded) null else StudyLanguage.fallbackLabel(language) + "\n\n"
-        log.info(
-            "ask user={} documents={} language={} grounded={} retrieved={} kept={} flagged={} topSimilarity={} model={}",
-            userId,
-            documentIds.size,
-            language,
-            grounded,
-            retrieved.size,
-            kept.size,
-            flagged,
-            top?.let { "%.3f".format(it) } ?: "none",
-            profile.model,
+        val preamble = if (grounded) null else StudyLanguage.fallbackLabel(checked.language) + "\n\n"
+        return PreparedAsk(
+            language = checked.language,
+            grounded = grounded,
+            request = llm,
+            citations = citations,
+            preamble = preamble,
+            profile = profile,
+            embedCostUsd = embedded.costUsd,
+            embedLatencyMs = embedded.latencyMs,
+            retrieved = retrieved.size,
+            flagged = flagged,
+            topSimilarity = top,
         )
-        return AskStreams.open(flux, profile, costs, json, userId, citations, preamble)
     }
+
+    private data class CheckedAsk(
+        val question: String,
+        val documentIds: List<UUID>,
+        val language: String,
+        val languageName: String,
+    )
+
+    private data class PreparedAsk(
+        val language: String,
+        val grounded: Boolean,
+        val request: LlmRequest,
+        val citations: List<AskCitation>,
+        val preamble: String?,
+        val profile: ModelProfile,
+        val embedCostUsd: BigDecimal,
+        val embedLatencyMs: Int,
+        val retrieved: Int,
+        val flagged: Int,
+        val topSimilarity: Double?,
+    )
 
     companion object {
         const val MAX_QUESTION_CHARS = 2_000

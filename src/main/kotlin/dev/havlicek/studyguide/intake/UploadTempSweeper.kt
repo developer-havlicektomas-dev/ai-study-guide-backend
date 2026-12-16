@@ -26,6 +26,10 @@ class UploadTempSweeper(
     private var thread: Thread? = null
 
     override fun start() {
+        if (!props.sweeperEnabled) {
+            log.info("Upload temp sweeper disabled")
+            return
+        }
         if (!running.compareAndSet(false, true)) return
         try {
             storage.ensureBase()

@@ -113,15 +113,22 @@ data class LlmProperties(
 class ModelProfiles(private val props: LlmProperties) {
     fun resolve(job: LlmJob, plan: Plan): ModelProfile {
         val base = LlmDefaults.profile(job, plan)
-        val override = props.profiles[job]?.get(plan) ?: return base
-        val effort = if (job == LlmJob.EMBED) null else override.effort ?: base.effort
-        val maxOutput = if (job == LlmJob.EMBED) null else override.maxOutputTokens ?: base.maxOutputTokens
-        return ModelProfile(
-            model = override.model ?: base.model,
-            effort = effort,
-            maxOutputTokens = maxOutput,
-            timeout = override.timeout ?: base.timeout,
-        )
+        val override = props.profiles[job]?.get(plan)
+        val profile = if (override == null) {
+            base
+        } else {
+            val effort = if (job == LlmJob.EMBED) null else override.effort ?: base.effort
+            val maxOutput = if (job == LlmJob.EMBED) null else override.maxOutputTokens ?: base.maxOutputTokens
+            ModelProfile(
+                model = override.model ?: base.model,
+                effort = effort,
+                maxOutputTokens = maxOutput,
+                timeout = override.timeout ?: base.timeout,
+            )
+        }
+        val pin = EvalModelPin.current()
+        if (pin == null || job == LlmJob.EMBED) return profile
+        return profile.copy(model = pin)
     }
 }
 

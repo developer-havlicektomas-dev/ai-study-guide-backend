@@ -38,6 +38,10 @@ class BillingProcessor(
     }
 
     override fun start() {
+        if (!props.processorEnabled) {
+            log.info("Billing processor disabled")
+            return
+        }
         if (!running.compareAndSet(false, true)) return
         poller = Thread.ofVirtual().name("billing-poller").start { pollLoop() }
         log.info("Billing processor started (poll={}, maxAttempts={})", props.pollInterval, props.maxAttempts)

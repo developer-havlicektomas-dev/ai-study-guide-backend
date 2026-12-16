@@ -36,6 +36,24 @@ class ModelProfilesTest {
     }
 
     @Test
+    fun `a pin replaces the chat model and leaves effort, tokens, timeout and embeddings`() {
+        EvalModelPin.use("gpt-pin") {
+            val grade = profiles.resolve(LlmJob.GRADE, Plan.FREE)
+            assertEquals("gpt-pin", grade.model)
+            assertEquals("none", grade.effort)
+            assertEquals(2048, grade.maxOutputTokens)
+            assertEquals(Duration.ofSeconds(60), grade.timeout)
+            assertEquals(LlmDefaults.EMBEDDING, profiles.resolve(LlmJob.EMBED, Plan.PRO).model)
+            EvalModelPin.use(LlmDefaults.TERRA) {
+                assertEquals(LlmDefaults.TERRA, profiles.resolve(LlmJob.ASK, Plan.FREE).model)
+                assertEquals("low", profiles.resolve(LlmJob.ASK, Plan.FREE).effort)
+            }
+            assertEquals("gpt-pin", profiles.resolve(LlmJob.OCR, Plan.PRO).model)
+        }
+        assertEquals(LlmDefaults.LUNA, profiles.resolve(LlmJob.OCR, Plan.FREE).model)
+    }
+
+    @Test
     fun `a config override replaces only the fields it sets`() {
         val props = LlmProperties(
             profiles = mapOf(

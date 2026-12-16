@@ -39,6 +39,8 @@ data class RevenueCatProperties(
     /** A PROCESSING row older than this is claimed again (the worker died mid-call). */
     val staleLock: Duration = Duration.ofMinutes(2),
     val requestTimeout: Duration = Duration.ofSeconds(10),
+    /** False skips the poller. The eval process sets this so a webhook retry loop does not start. */
+    val processorEnabled: Boolean = true,
 ) {
     init {
         require(syncPerMinute >= 1) { "REVENUECAT_SYNC_PER_MINUTE must be at least 1" }

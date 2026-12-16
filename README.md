@@ -50,6 +50,10 @@ Daily quotas and the monthly USD cap are checked before a model call. `GET /api/
 that re-read is what turns PRO on or off. `POST /api/v1/billing/sync` does the same check for the signed-in user.
 No RevenueCat project or key is required to build or test.
 
+**Phase 13**: evals. `./gradlew evalStudy` runs a case directory through the real OCR, study, grading and ask
+paths on each configured model and writes a routing report. `./gradlew build` runs the eval unit tests and
+does not call a model.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -107,6 +111,59 @@ reached `LLM_DEV_REFUSE_AT_USD`).
 Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (default
 `jdbc:postgresql://localhost:5432/ai_study_guide_test`), `DB_USERNAME`, `DB_PASSWORD`. CI uses a
 `pgvector/pgvector:pg17` service container. `-PskipLive` forces `liveTest` off.
+
+## Evals
+
+`./gradlew evalStudy` checks, per job, whether FREE → `gpt-6-luna` and PRO → `gpt-6.1-terra` still look right.
+It boots the app with the web server off, job workers off, the billing poller off and the upload sweeper off,
+and sets `studyguide.llm.environment=EVAL` so every call is booked as EVAL. The dev/eval budget guard still applies.
+The task is not part of `build` or `test`. It fails immediately when `OPENAI_API_KEY` or `EVAL_SAMPLES_DIR` is missing.
+
+```bash
+EVAL_SAMPLES_DIR=/path/to/samples EVAL_MAX_USD=0.10 ./gradlew evalStudy
+```
+
+What it measures, for each case and each model:
+
+| Job | Metric |
+|---|---|
+| OCR | Character error rate (and word error rate) against `expectedText`, after NFC and whitespace collapsing. Case and diacritics count. |
+| Study generation | Share of `mustCover` facts found in the study (substring, otherwise one yes/no from the judge). Grounding is quotes [QuoteLocator](src/main/kotlin/dev/havlicek/studyguide/study/NoteText.kt) still finds in the expected text when that file exists, else in the extracted text. A fixed judge scores the quiz 1–5. |
+| Grading | Mean absolute difference from `expectedScore`, and whether the verdict matches `Verdicts` (`0.8` correct, `0.4` partial). |
+| Ask | Citation grounding, whether the answer is in the case language, and a judge yes/no that the cited text supports the answer. |
+
+Latency p50/p95, tokens and USD come from the gateway's `TokenUsage` and `CostCalculator`. Judge calls are costed separately. The judge model is the same for every answer model (`EVAL_JUDGE_MODEL`, default `gpt-6.1-terra`, effort low). Embeddings default to `hash` (`EVAL_EMBEDDINGS=openai` uses the API).
+
+The spend cap is `EVAL_MAX_USD` (default `0.10`). Before each call the run refuses when spent plus the estimate (input size and the profile's `maxOutputTokens`, at the app's prices) would go over the cap. The rest of the run is `SKIPPED_BUDGET` and the report still says `stopped at $X of $Y cap`. `EVAL_CASES` (comma-separated ids) and `EVAL_MAX_CASES` limit the set. `EVAL_JOBS` defaults to `ocr,generate,grade,ask`. `EVAL_MODELS` defaults to `gpt-6-luna,gpt-6.1-terra`.
+
+Reports land in `build/eval-report/` (`report.md`, `report.html`, `summary.md`, `summary.json`). The detailed report may contain short snippets. `summary.md` and `summary.json` are numbers, case ids, language and kind only. Copy `summary.md` by hand to `docs/evals/YYYY-MM-DD-<label>.md` if you want the numbers in git. Do not commit a real run, and do not commit sample folders. `eval-samples/` is gitignored. See [docs/evals/README.md](docs/evals/README.md).
+
+One folder per case, `<EVAL_SAMPLES_DIR>/<case-id>/`. Names starting with `_` or `.` are skipped. `case.yaml`:
+
+```yaml
+language: cs            # cs | en
+kind: handwritten       # handwritten | printed | pdf-digital | pdf-scanned | screenshot | pasted
+subject: biology
+level: high-school      # high-school | university
+expectedText: expected.txt
+mustCover: ["fotosyntéza probíhá v chloroplastech", "RuBisCO"]
+freeTextAnswers:
+  - question: "Kde probíhá světelná fáze?"
+    answer: "Ve stromatu."
+    expectedScore: 0.0
+askQuestions: ["Co je RuBisCO?"]   # default: the freeTextAnswers questions
+notes: "blurry, phone photo"
+```
+
+Input is `page-01.jpg`, `page-02.png`, … or `input.pdf` or `input.txt`. Unknown keys are ignored. A missing optional key leaves that metric blank. A broken case is an error row and the run continues.
+
+The routing block is advisory. FREE stays on luna unless luna is worse by more than 2 percentage points of OCR CER, 10 points of mustCover or grounding, 0.5 judge points, or 0.15 of grading absolute difference. PRO stays on terra unless luna is inside that tolerance and cheaper per case. The app's defaults are not changed.
+
+The judge is a strict JSON call through `LlmGateway`, not Spring AI's `FactCheckingEvaluator`. Those evaluators call the chat model directly, so they would skip the model pin, the usage ledger and this cap. The pin is `EvalModelPin`: it replaces `ModelProfile.model` for the current thread and keeps the job's effort, max output tokens and timeout. Embeddings are not pinned.
+
+Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/reference/api/testing.html),
+[OpenAI evals](https://platform.openai.com/docs/guides/evals),
+[OpenAI vision](https://platform.openai.com/docs/guides/images-vision).
 
 ## Environment variables
 
@@ -172,6 +229,16 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `ASK_MIN_SIMILARITY` | sufficiency gate | default `0.30` cosine. Below this, the answer is general knowledge and has no citations |
 | `ASK_EMBED_BATCH_SIZE` | embeddings calls | default `64` chunks per call |
 | `ASK_EMBEDDINGS` | embeddings client | `openai` (default) or `hash` (tests; no API call) |
+| `EVAL_SAMPLES_DIR` | `evalStudy` | directory of case folders. Required for that task. Never commit it |
+| `EVAL_MODELS` | `evalStudy` | default `gpt-6-luna,gpt-6.1-terra` |
+| `EVAL_JUDGE_MODEL` | `evalStudy` | default `gpt-6.1-terra`. Same judge for every answer model |
+| `EVAL_MAX_USD` | `evalStudy` | default `0.10`. Hard cap for answer calls and judge calls |
+| `EVAL_CASES` | `evalStudy` | optional comma-separated case ids |
+| `EVAL_MAX_CASES` | `evalStudy` | optional limit after `EVAL_CASES` |
+| `EVAL_JOBS` | `evalStudy` | default `ocr,generate,grade,ask` |
+| `EVAL_EMBEDDINGS` | `evalStudy` | default `hash`. `openai` calls the embeddings API |
+| `UPLOAD_SWEEPER_ENABLED` | upload sweeper | default `true`. The eval process sets it false |
+| `REVENUECAT_PROCESSOR_ENABLED` | billing poller | default `true`. The eval process sets it false |
 | `FIREBASE_PROJECT_ID` | Firebase ID tokens | empty disables JWT auth (API keys only). Not a secret. Example: `ai-study-guide-ddcc5` |
 | `FIREBASE_JWK_SET_URI` | signing keys | optional. Default is Google's securetoken JWKS |
 | `CONSENT_TERMS_VERSION` | `POST /me/consent` | default `2026-12-01`. The client must send this exact string |

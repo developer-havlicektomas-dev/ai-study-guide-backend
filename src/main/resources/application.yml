@@ -97,6 +97,7 @@ studyguide:
     retry-base: ${REVENUECAT_RETRY_BASE:2s}
     retry-cap: ${REVENUECAT_RETRY_CAP:2m}
     poll-interval: ${REVENUECAT_POLL_INTERVAL:2s}
+    processor-enabled: ${REVENUECAT_PROCESSOR_ENABLED:true}
     stale-lock: ${REVENUECAT_STALE_LOCK:2m}
     request-timeout: ${REVENUECAT_REQUEST_TIMEOUT:10s}
   jobs:
@@ -115,6 +116,7 @@ studyguide:
     temp-dir: ${UPLOAD_TEMP_DIR:${java.io.tmpdir}/ai-study-guide-uploads}
     sweep-age: ${UPLOAD_SWEEP_AGE:15m}
     sweep-interval: ${UPLOAD_SWEEP_INTERVAL:1m}
+    sweeper-enabled: ${UPLOAD_SWEEPER_ENABLED:true}
     image-long-edge: ${UPLOAD_IMAGE_LONG_EDGE:1600}
     text-page-chars: ${UPLOAD_TEXT_PAGE_CHARS:3000}
     free:

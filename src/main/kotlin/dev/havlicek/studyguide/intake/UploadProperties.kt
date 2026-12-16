@@ -41,6 +41,8 @@ data class UploadProperties(
         maxFiles = 20,
         maxPages = 50,
     ),
+    /** False skips the startup sweep and the background loop. The eval process sets this. */
+    val sweeperEnabled: Boolean = true,
 ) {
     fun limits(plan: Plan): PlanUploadLimits = if (plan == Plan.PRO) pro else free
 

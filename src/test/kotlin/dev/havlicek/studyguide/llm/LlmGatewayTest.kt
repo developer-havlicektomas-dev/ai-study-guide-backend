@@ -189,6 +189,11 @@ class LlmGatewayTest {
         } finally {
             CallTicketHolder.clear()
         }
+        // doFinally records on the scheduler thread after the terminal signal reaches blockLast.
+        val deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos()
+        while (store.rows.size < 1 && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
         assertEquals(1, store.rows.size)
         assertEquals(4, store.rows.single().inputTokens)
         assertEquals(2, store.rows.single().outputTokens)
