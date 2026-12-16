@@ -14,22 +14,37 @@ java {
 	}
 }
 
+// DevSpend is a second main (the devSpend task). The application entry stays the Boot one.
+springBoot {
+	mainClass.set("dev.havlicek.studyguide.StudyGuideApplicationKt")
+}
+
 repositories {
 	mavenCentral()
 }
 
 extra["springAiVersion"] = "2.1.0"
 
+// Live evals (./gradlew evalStudy) are a separate source set. `build` compiles them only because
+// the unit tests depend on them. The JavaExec task is not wired into build, check, or test.
+val evalSourceSet = sourceSets.create("eval")
+evalSourceSet.compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+evalSourceSet.runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
+
 dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-webmvc")
 	implementation("org.springframework.boot:spring-boot-starter-validation")
 	implementation("org.springframework.boot:spring-boot-starter-security")
+	implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
 	implementation("org.springframework.boot:spring-boot-starter-actuator")
 	implementation("org.springframework.boot:spring-boot-starter-jdbc")
 	implementation("org.springframework.boot:spring-boot-starter-flyway")
 	implementation("org.flywaydb:flyway-database-postgresql")
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 	implementation("tools.jackson.module:jackson-module-kotlin")
+	// Phase 4: PDF text layer. Images are normalized with the JDK ImageIO plus metadata-extractor for EXIF orientation.
+	implementation("org.apache.pdfbox:pdfbox:3.0.7")
+	implementation("com.drewnoakes:metadata-extractor:2.19.0")
 	// OpenAI via Spring AI 2.1 (built on the official openai-java SDK); spring.ai.openai.chat.api=responses
 	implementation("org.springframework.ai:spring-ai-starter-model-openai")
 	runtimeOnly("org.postgresql:postgresql")
@@ -39,6 +54,14 @@ dependencies {
 	testImplementation("org.springframework.boot:spring-boot-starter-security-test")
 	testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+	// Jackson 3 YAML, same tools.jackson line as the app. Only the eval source set parses case.yaml.
+	add("evalImplementation", "tools.jackson.dataformat:jackson-dataformat-yaml")
+}
+
+// Eval unit tests run with `build`. They need the eval classes and the YAML parser.
+sourceSets.named("test") {
+	compileClasspath += evalSourceSet.output
+	runtimeClasspath += evalSourceSet.output + evalSourceSet.runtimeClasspath
 }
 
 dependencyManagement {
@@ -92,3 +115,34 @@ val secretScan by tasks.registering(Exec::class) {
 }
 
 tasks.check { dependsOn(secretScan) }
+
+// Live eval run. Not a dependency of build, check, or test. Fails with a clear message when the
+// operator has not set OPENAI_API_KEY and EVAL_SAMPLES_DIR. The unit tests do not need either.
+val evalStudy by tasks.registering(JavaExec::class) {
+	group = "verification"
+	description = "Runs the study eval harness (OPENAI_API_KEY and EVAL_SAMPLES_DIR; not part of build)"
+	classpath = evalSourceSet.runtimeClasspath
+	mainClass.set("dev.havlicek.studyguide.eval.EvalStudyKt")
+	workingDir = layout.projectDirectory.asFile
+	dependsOn("evalClasses")
+	outputs.upToDateWhen { false }
+	doFirst {
+		val key = System.getenv("OPENAI_API_KEY").orEmpty()
+		val samples = System.getenv("EVAL_SAMPLES_DIR").orEmpty()
+		if (key.isBlank() || samples.isBlank()) {
+			throw GradleException(
+				"evalStudy needs OPENAI_API_KEY and EVAL_SAMPLES_DIR. " +
+					"Example: EVAL_SAMPLES_DIR=/path/to/samples EVAL_MAX_USD=0.10 ./gradlew evalStudy",
+			)
+		}
+	}
+}
+
+// Prints DEV+EVAL spend vs the budget. Needs DB_URL / DB_USERNAME / DB_PASSWORD; ceilings default to $10 / refuse at $8.
+val devSpend by tasks.registering(JavaExec::class) {
+	group = "application"
+	description = "Prints total DEV+EVAL LLM spend versus the budget (DB_URL, DB_USERNAME, DB_PASSWORD)"
+	classpath = sourceSets.main.get().runtimeClasspath
+	mainClass.set("dev.havlicek.studyguide.usage.DevSpend")
+	dependsOn(tasks.classes)
+}
