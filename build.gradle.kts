@@ -37,6 +37,9 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-security")
 	implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
 	implementation("org.springframework.boot:spring-boot-starter-actuator")
+	implementation("io.micrometer:micrometer-registry-prometheus")
+	// Boot 4.1 line (3.2.x is built on Spring Boot 4.1.2). Swagger UI stays off unless OPENAPI_UI_ENABLED=true.
+	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0")
 	implementation("org.springframework.boot:spring-boot-starter-jdbc")
 	implementation("org.springframework.boot:spring-boot-starter-flyway")
 	implementation("org.flywaydb:flyway-database-postgresql")
@@ -136,6 +139,17 @@ val evalStudy by tasks.registering(JavaExec::class) {
 			)
 		}
 	}
+}
+
+// Rewrites docs/openapi.json from the live spec. Not part of build. The contract test fails when the file is stale.
+val generateOpenApi by tasks.registering(Test::class) {
+	group = "documentation"
+	description = "Rewrites docs/openapi.json (needs Postgres; not part of build)"
+	testClassesDirs = sourceSets.test.get().output.classesDirs
+	classpath = sourceSets.test.get().runtimeClasspath
+	useJUnitPlatform { includeTags("openapi") }
+	systemProperty("updateOpenApi", "true")
+	outputs.upToDateWhen { false }
 }
 
 // Prints DEV+EVAL spend vs the budget. Needs DB_URL / DB_USERNAME / DB_PASSWORD; ceilings default to $10 / refuse at $8.

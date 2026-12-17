@@ -222,7 +222,7 @@ class LlmGatewayTest {
     fun `an embedding call is booked as EMBED at the embedding price and does not log the text`() {
         val secret = "chloroplast-secret-text"
         val seen = mutableListOf<String>()
-        val client = EmbeddingClient { texts, model, _ ->
+        val client = EmbeddingClient { texts, model, _, _ ->
             seen += model
             assertEquals(listOf(secret), texts)
             EmbeddingBatch(listOf(FloatArray(EMBEDDING_DIMENSIONS) { 0.01f }), 1_000_000)
@@ -248,7 +248,7 @@ class LlmGatewayTest {
     @Test
     fun `the kill switch refuses an embedding before the client is called`() {
         val called = java.util.concurrent.atomic.AtomicBoolean(false)
-        val client = EmbeddingClient { _, _, _ ->
+        val client = EmbeddingClient { _, _, _, _ ->
             called.set(true)
             error("embed must not be called")
         }
@@ -270,7 +270,7 @@ class LlmGatewayTest {
     private fun gateway(
         model: ChatModel,
         guard: LlmGuard = this.guard,
-        embeddings: EmbeddingClient = EmbeddingClient { _, _, _ -> error("embed is not used") },
+        embeddings: EmbeddingClient = EmbeddingClient { _, _, _, _ -> error("embed is not used") },
     ) = LlmGateway(
         model,
         ModelProfiles(props),

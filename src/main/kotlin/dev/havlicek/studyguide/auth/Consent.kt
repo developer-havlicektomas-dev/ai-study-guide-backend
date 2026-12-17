@@ -52,10 +52,13 @@ object ConsentPaths {
     /**
      * Mutating routes that do not send notes to a model: accepting the policy, cancelling a job,
      * deleting a document, the dev-only entitlement switch (off unless the flag is on),
-     * and the RevenueCat webhook (it authenticates with its own header, not a user consent row).
+     * the RevenueCat webhook (it authenticates with its own header, not a user consent row),
+     * and account deletion. A person must be able to delete their data without accepting new terms.
+     * GET /api/v1/me/export is a read, so it is not in either list.
      */
     private val exempt = listOf(
         "POST" to Regex("^/api/v1/me/consent$"),
+        "DELETE" to Regex("^/api/v1/me$"),
         "POST" to Regex("^/api/v1/jobs/[^/]+/cancel$"),
         "DELETE" to Regex("^/api/v1/documents/[^/]+$"),
         "PUT" to Regex("^/api/v1/dev/entitlements/[^/]+$"),

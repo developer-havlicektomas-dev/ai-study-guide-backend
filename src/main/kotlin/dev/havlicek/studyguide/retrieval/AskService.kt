@@ -37,7 +37,9 @@ data class AskRequest(
     val question: String? = null,
     val documentIds: List<UUID>? = null,
     val language: String? = null,
-)
+) {
+    override fun toString(): String = "AskRequest(language=$language, documents=${documentIds?.size ?: 0}, chars=${question?.length ?: 0})"
+}
 
 /** One citation. [quote] equals the stored page text from [start] until [end]. */
 data class AskCitation(

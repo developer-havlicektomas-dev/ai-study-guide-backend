@@ -1,0 +1,3870 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "AI Study Guide API",
+    "description" : "Contract for the KMP client. Bearer is a Firebase ID token. X-API-Key is for dev and CI only. Errors are RFC 9457 ProblemDetail. Explain, ask and job events are text/event-stream. DELETE /api/v1/me and GET /api/v1/me/export are not consent-gated. Deleting the Firebase account is done by the client, not by this API.",
+    "version" : "0.0.1"
+  },
+  "servers" : [ {
+    "url" : "http://localhost:8080",
+    "description" : "Local"
+  } ],
+  "security" : [ {
+    "firebaseBearer" : [ ]
+  }, {
+    "devApiKey" : [ ]
+  } ],
+  "paths" : {
+    "/api/v1/attempts/{id}/answers/{questionId}" : {
+      "put" : {
+        "tags" : [ "attempt-controller" ],
+        "operationId" : "answer",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "questionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AnswerRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SavedAnswer"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/revenuecat" : {
+      "post" : {
+        "tags" : [ "revenue-cat-webhook-controller" ],
+        "operationId" : "receive",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "object",
+                  "additionalProperties" : {
+                    "type" : "boolean"
+                  }
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ]
+      }
+    },
+    "/api/v1/study-sets" : {
+      "post" : {
+        "tags" : [ "study-set-controller" ],
+        "operationId" : "create",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateStudySetRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "202" : {
+            "description" : "Accepted",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AcceptedStudySet"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/study-sets/{id}/attempts" : {
+      "post" : {
+        "tags" : [ "attempt-controller" ],
+        "operationId" : "start",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "201" : {
+            "description" : "Created",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StartedAttempt"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/consent" : {
+      "post" : {
+        "tags" : [ "me-controller" ],
+        "operationId" : "grant",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ConsentRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/cancel" : {
+      "post" : {
+        "tags" : [ "job-controller" ],
+        "operationId" : "cancel",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents" : {
+      "get" : {
+        "tags" : [ "document-controller" ],
+        "operationId" : "list",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/DocumentSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "document-controller" ],
+        "operationId" : "upload",
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CurrentCaller"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "202" : {
+            "description" : "Accepted",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/AcceptedDocument"
+                  }
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{id}/explain/stream" : {
+      "post" : {
+        "tags" : [ "explain-controller" ],
+        "operationId" : "stream",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ExplainRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "Server-sent events. Each event's data is JSON.",
+            "content" : {
+              "text/event-stream" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/text" : {
+      "post" : {
+        "tags" : [ "document-controller" ],
+        "operationId" : "text",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TextDocumentRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "202" : {
+            "description" : "Accepted",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AcceptedDocument"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/sync" : {
+      "post" : {
+        "tags" : [ "billing-sync-controller" ],
+        "operationId" : "sync",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BillingSyncResponse"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attempts/{id}/finish" : {
+      "post" : {
+        "tags" : [ "attempt-controller" ],
+        "operationId" : "finish",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "object"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ask" : {
+      "post" : {
+        "tags" : [ "ask-controller" ],
+        "operationId" : "ask",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "Server-sent events. Each event's data is JSON.",
+            "content" : {
+              "text/event-stream" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usage" : {
+      "get" : {
+        "tags" : [ "usage-controller" ],
+        "operationId" : "usage",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/study-sets/{id}" : {
+      "get" : {
+        "tags" : [ "study-set-controller" ],
+        "operationId" : "get",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StudySetView"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plans" : {
+      "get" : {
+        "tags" : [ "plans-controller" ],
+        "operationId" : "plans",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PlansResponse"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ]
+      }
+    },
+    "/api/v1/me" : {
+      "get" : {
+        "tags" : [ "me-controller" ],
+        "operationId" : "me",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete" : {
+        "tags" : [ "me-controller" ],
+        "operationId" : "delete",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/export" : {
+      "get" : {
+        "tags" : [ "me-controller" ],
+        "operationId" : "export",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AccountExport"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}" : {
+      "get" : {
+        "tags" : [ "job-controller" ],
+        "operationId" : "get_1",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/events" : {
+      "get" : {
+        "tags" : [ "job-controller" ],
+        "operationId" : "events",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "Last-Event-ID",
+          "in" : "header",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "Server-sent events. Each event's data is JSON.",
+            "content" : {
+              "text/event-stream" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{id}" : {
+      "get" : {
+        "tags" : [ "document-controller" ],
+        "operationId" : "get_2",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DocumentDetail"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete" : {
+        "tags" : [ "document-controller" ],
+        "operationId" : "delete_1",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attempts/{id}" : {
+      "get" : {
+        "tags" : [ "attempt-controller" ],
+        "operationId" : "get_3",
+        "parameters" : [ {
+          "name" : "caller",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/CurrentCaller"
+          }
+        }, {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AttemptView"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "Missing or invalid credentials",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429" : {
+            "description" : "Too many requests",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "properties" : {
+                    "type" : {
+                      "type" : "string"
+                    },
+                    "title" : {
+                      "type" : "string"
+                    },
+                    "status" : { },
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "instance" : {
+                      "type" : "string"
+                    },
+                    "code" : {
+                      "type" : "string",
+                      "description" : "Stable machine-readable code"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "CurrentCaller" : {
+        "type" : "object",
+        "properties" : {
+          "userId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "via" : {
+            "type" : "string",
+            "enum" : [ "API_KEY", "FIREBASE" ]
+          },
+          "keyLabel" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "userId", "via" ]
+      },
+      "AnswerRequest" : {
+        "type" : "object",
+        "properties" : {
+          "selectedOptionIndex" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "value" : {
+            "type" : [ "boolean", "null" ]
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "AnswerBody" : {
+        "type" : "object",
+        "properties" : {
+          "selectedOptionIndex" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "value" : {
+            "type" : [ "boolean", "null" ]
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "SavedAnswer" : {
+        "type" : "object",
+        "properties" : {
+          "questionId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "response" : {
+            "$ref" : "#/components/schemas/AnswerBody"
+          }
+        },
+        "required" : [ "questionId", "response" ]
+      },
+      "CreateStudySetRequest" : {
+        "type" : "object",
+        "properties" : {
+          "documentIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          },
+          "kinds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "quizSize" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "difficulty" : {
+            "type" : [ "string", "null" ]
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          },
+          "flashcardCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "testSize" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "mcqCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "trueFalseCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "shortAnswerCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          }
+        }
+      },
+      "AcceptedStudySet" : {
+        "type" : "object",
+        "properties" : {
+          "studySetId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "jobId" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "jobId", "studySetId" ]
+      },
+      "QuestionPrompt" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "question" : {
+            "type" : "string"
+          },
+          "options" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "id", "number", "question", "type" ]
+      },
+      "StartedAttempt" : {
+        "type" : "object",
+        "properties" : {
+          "attemptId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "questions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/QuestionPrompt"
+            }
+          }
+        },
+        "required" : [ "attemptId", "questions" ]
+      },
+      "ConsentRequest" : {
+        "type" : "object",
+        "properties" : {
+          "ageConfirmed15Plus" : {
+            "type" : [ "boolean", "null" ]
+          },
+          "termsVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "privacyVersion" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "ConsentStatus" : {
+        "type" : "object",
+        "properties" : {
+          "ageConfirmed15Plus" : {
+            "type" : "boolean"
+          },
+          "termsVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "privacyVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "consentedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "satisfied" : {
+            "type" : "boolean"
+          },
+          "devExempt" : {
+            "type" : "boolean"
+          },
+          "requiredTermsVersion" : {
+            "type" : "string"
+          },
+          "requiredPrivacyVersion" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "ageConfirmed15Plus", "devExempt", "requiredPrivacyVersion", "requiredTermsVersion", "satisfied" ]
+      },
+      "MeResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "email" : {
+            "type" : [ "string", "null" ]
+          },
+          "preferredLanguage" : {
+            "type" : [ "string", "null" ]
+          },
+          "ageConfirmedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "authenticatedVia" : {
+            "type" : "string"
+          },
+          "devUser" : {
+            "type" : "boolean"
+          },
+          "consent" : {
+            "$ref" : "#/components/schemas/ConsentStatus"
+          }
+        },
+        "required" : [ "authenticatedVia", "consent", "createdAt", "devUser", "id" ]
+      },
+      "JobView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "type" : {
+            "type" : "string",
+            "enum" : [ "EXTRACT_DOCUMENT", "EMBED_DOCUMENT", "GENERATE_STUDY_SET", "GRADE_ATTEMPT", "DEV_DUMMY" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED" ]
+          },
+          "progress" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : [ "string", "null" ]
+          },
+          "result" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "error" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "maxAttempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "cancelRequested" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "startedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "attempts", "cancelRequested", "createdAt", "id", "maxAttempts", "progress", "status", "type" ]
+      },
+      "JsonNode" : {
+        "type" : "object",
+        "properties" : {
+          "array" : {
+            "type" : "boolean"
+          },
+          "empty" : {
+            "type" : "boolean"
+          },
+          "null" : {
+            "type" : "boolean"
+          },
+          "float" : {
+            "type" : "boolean"
+          },
+          "container" : {
+            "type" : "boolean"
+          },
+          "number" : {
+            "type" : "boolean"
+          },
+          "missingNode" : {
+            "type" : "boolean"
+          },
+          "object" : {
+            "type" : "boolean"
+          },
+          "boolean" : {
+            "type" : "boolean"
+          },
+          "string" : {
+            "type" : "boolean"
+          },
+          "valueNode" : {
+            "type" : "boolean"
+          },
+          "pojo" : {
+            "type" : "boolean"
+          },
+          "floatingPointNumber" : {
+            "type" : "boolean"
+          },
+          "short" : {
+            "type" : "boolean"
+          },
+          "int" : {
+            "type" : "boolean"
+          },
+          "long" : {
+            "type" : "boolean"
+          },
+          "double" : {
+            "type" : "boolean"
+          },
+          "bigDecimal" : {
+            "type" : "boolean"
+          },
+          "bigInteger" : {
+            "type" : "boolean"
+          },
+          "textual" : {
+            "type" : "boolean",
+            "deprecated" : true
+          },
+          "binary" : {
+            "type" : "boolean"
+          },
+          "nodeType" : {
+            "type" : "string",
+            "enum" : [ "ARRAY", "BINARY", "BOOLEAN", "MISSING", "NULL", "NUMBER", "OBJECT", "POJO", "STRING" ]
+          },
+          "integralNumber" : {
+            "type" : "boolean"
+          },
+          "embeddedValue" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "AcceptedDocument" : {
+        "type" : "object",
+        "properties" : {
+          "documentId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "jobId" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "documentId", "jobId" ]
+      },
+      "ExplainRequest" : {
+        "type" : "object",
+        "properties" : {
+          "language" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "TextDocumentRequest" : {
+        "type" : "object",
+        "properties" : {
+          "title" : {
+            "type" : [ "string", "null" ]
+          },
+          "text" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "BillingSyncResponse" : {
+        "type" : "object",
+        "properties" : {
+          "userId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "plan" : {
+            "type" : "string",
+            "enum" : [ "FREE", "PRO" ]
+          },
+          "source" : {
+            "type" : "string",
+            "enum" : [ "MANUAL", "REVENUECAT" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "ACTIVE", "INACTIVE" ]
+          },
+          "store" : {
+            "type" : [ "string", "null" ]
+          },
+          "environment" : {
+            "type" : [ "string", "null" ]
+          },
+          "expiresAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "rcCustomerId" : {
+            "type" : [ "string", "null" ]
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "effectivePlan" : {
+            "type" : "string",
+            "enum" : [ "FREE", "PRO" ]
+          },
+          "applied" : {
+            "type" : "boolean"
+          },
+          "detail" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "applied", "detail", "effectivePlan", "plan", "source", "status", "updatedAt", "userId" ]
+      },
+      "AskRequest" : {
+        "type" : "object",
+        "properties" : {
+          "question" : {
+            "type" : [ "string", "null" ]
+          },
+          "documentIds" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          }
+        }
+      },
+      "QuotaView" : {
+        "type" : "object",
+        "properties" : {
+          "counter" : {
+            "type" : "string"
+          },
+          "used" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "limit" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "remaining" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "resetsAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "counter", "limit", "remaining", "resetsAt", "used" ]
+      },
+      "UsageResponse" : {
+        "type" : "object",
+        "properties" : {
+          "plan" : {
+            "type" : "string",
+            "enum" : [ "FREE", "PRO" ]
+          },
+          "monthlyCapUsd" : {
+            "type" : "number"
+          },
+          "monthlyUsedUsd" : {
+            "type" : "number"
+          },
+          "monthlyResetsAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "dailyResetsAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "quotas" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/QuotaView"
+            }
+          },
+          "month" : {
+            "$ref" : "#/components/schemas/UsageWindow"
+          },
+          "today" : {
+            "$ref" : "#/components/schemas/UsageWindow"
+          }
+        },
+        "required" : [ "dailyResetsAt", "month", "monthlyCapUsd", "monthlyResetsAt", "monthlyUsedUsd", "plan", "quotas", "today" ]
+      },
+      "UsageWindow" : {
+        "type" : "object",
+        "properties" : {
+          "calls" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "inputTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "cachedTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "outputTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "reasoningTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "costUsd" : {
+            "type" : "number"
+          }
+        },
+        "required" : [ "cachedTokens", "calls", "costUsd", "inputTokens", "outputTokens", "reasoningTokens" ]
+      },
+      "CitationView" : {
+        "type" : "object",
+        "properties" : {
+          "documentId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "pageNo" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "start" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "end" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "quote" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "documentId", "end", "pageNo", "quote", "start" ]
+      },
+      "ConceptView" : {
+        "type" : "object",
+        "properties" : {
+          "term" : {
+            "type" : "string"
+          },
+          "definition" : {
+            "type" : "string"
+          },
+          "citation" : {
+            "$ref" : "#/components/schemas/CitationView"
+          }
+        },
+        "required" : [ "citation", "definition", "term" ]
+      },
+      "DroppedView" : {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "type" : "string"
+          },
+          "text" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "kind", "reason", "text" ]
+      },
+      "ExplanationView" : {
+        "type" : "object",
+        "properties" : {
+          "text" : {
+            "type" : "string"
+          },
+          "basis" : {
+            "type" : "string"
+          },
+          "label" : {
+            "type" : [ "string", "null" ]
+          },
+          "keyConcepts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ConceptView"
+            }
+          }
+        },
+        "required" : [ "basis", "keyConcepts", "text" ]
+      },
+      "FlashcardView" : {
+        "type" : "object",
+        "properties" : {
+          "front" : {
+            "type" : "string"
+          },
+          "back" : {
+            "type" : "string"
+          },
+          "citation" : {
+            "$ref" : "#/components/schemas/CitationView"
+          }
+        },
+        "required" : [ "back", "citation", "front" ]
+      },
+      "QuizView" : {
+        "type" : "object",
+        "properties" : {
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "question" : {
+            "type" : "string"
+          },
+          "options" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "correctIndex" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "explanation" : {
+            "type" : "string"
+          },
+          "citation" : {
+            "$ref" : "#/components/schemas/CitationView"
+          }
+        },
+        "required" : [ "citation", "correctIndex", "explanation", "number", "options", "question" ]
+      },
+      "StudyOptionsView" : {
+        "type" : "object",
+        "properties" : {
+          "quizSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "difficulty" : {
+            "type" : "string"
+          },
+          "language" : {
+            "type" : "string"
+          },
+          "flashcardCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "mcqCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "trueFalseCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "shortAnswerCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "difficulty", "flashcardCount", "language", "mcqCount", "quizSize", "shortAnswerCount", "trueFalseCount" ]
+      },
+      "StudySetView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "documentIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          },
+          "kinds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "options" : {
+            "$ref" : "#/components/schemas/StudyOptionsView"
+          },
+          "language" : {
+            "type" : "string"
+          },
+          "languageSource" : {
+            "type" : "string"
+          },
+          "answerType" : {
+            "type" : [ "string", "null" ]
+          },
+          "title" : {
+            "type" : [ "string", "null" ]
+          },
+          "explanation" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/ExplanationView"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "quiz" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/QuizView"
+            }
+          },
+          "flashcards" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/FlashcardView"
+            }
+          },
+          "test" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "$ref" : "#/components/schemas/TestQuestionView"
+            }
+          },
+          "validation" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/ValidationView"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "model" : {
+            "type" : [ "string", "null" ]
+          },
+          "effort" : {
+            "type" : [ "string", "null" ]
+          },
+          "usage" : {
+            "$ref" : "#/components/schemas/UsageView"
+          },
+          "jobId" : {
+            "type" : [ "string", "null" ],
+            "format" : "uuid"
+          },
+          "error" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "createdAt", "documentIds", "id", "kinds", "language", "languageSource", "options", "status", "usage" ]
+      },
+      "TestQuestionView" : {
+        "type" : "object",
+        "properties" : {
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "question" : {
+            "type" : "string"
+          },
+          "citation" : {
+            "$ref" : "#/components/schemas/CitationView"
+          },
+          "options" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "correctIndex" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "explanation" : {
+            "type" : [ "string", "null" ]
+          },
+          "correct" : {
+            "type" : [ "boolean", "null" ]
+          },
+          "modelAnswer" : {
+            "type" : [ "string", "null" ]
+          },
+          "rubric" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "citation", "number", "question", "type" ]
+      },
+      "UsageView" : {
+        "type" : "object",
+        "properties" : {
+          "inputTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "outputTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "costUsd" : {
+            "type" : "number"
+          },
+          "latencyMs" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "calls" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "calls", "costUsd", "inputTokens", "latencyMs", "outputTokens" ]
+      },
+      "ValidationView" : {
+        "type" : "object",
+        "properties" : {
+          "requested" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "returned" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "asked" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "dropped" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DroppedView"
+            }
+          },
+          "droppedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "windows" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "chunks" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "asked", "chunks", "dropped", "droppedCount", "requested", "returned", "windows" ]
+      },
+      "PlanCatalogueEntry" : {
+        "type" : "object",
+        "properties" : {
+          "plan" : {
+            "type" : "string",
+            "enum" : [ "FREE", "PRO" ]
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "dailyGenerations" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "dailyAsks" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "dailyGrades" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "dailyPages" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "maxPagesPerUpload" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "monthlyCapUsd" : {
+            "type" : "number"
+          },
+          "features" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "dailyAsks", "dailyGenerations", "dailyGrades", "dailyPages", "features", "maxPagesPerUpload", "model", "monthlyCapUsd", "plan" ]
+      },
+      "PlansResponse" : {
+        "type" : "object",
+        "properties" : {
+          "plans" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PlanCatalogueEntry"
+            }
+          }
+        },
+        "required" : [ "plans" ]
+      },
+      "AccountExport" : {
+        "type" : "object",
+        "properties" : {
+          "exportedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "profile" : {
+            "$ref" : "#/components/schemas/ExportedProfile"
+          },
+          "consent" : {
+            "$ref" : "#/components/schemas/ExportedConsent"
+          },
+          "entitlement" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/ExportedEntitlement"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "usage" : {
+            "$ref" : "#/components/schemas/ExportedUsage"
+          },
+          "documents" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedDocument"
+            }
+          },
+          "studySets" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedStudySet"
+            }
+          },
+          "attempts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedAttempt"
+            }
+          },
+          "jobs" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedJob"
+            }
+          }
+        },
+        "required" : [ "attempts", "consent", "documents", "exportedAt", "jobs", "profile", "studySets", "usage" ]
+      },
+      "ExportedAnswer" : {
+        "type" : "object",
+        "properties" : {
+          "questionId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "response" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "score" : {
+            "type" : [ "number", "null" ]
+          },
+          "verdict" : {
+            "type" : [ "string", "null" ]
+          },
+          "feedback" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "gradedBy" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "questionId" ]
+      },
+      "ExportedAttempt" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "studySetId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "score" : {
+            "type" : [ "number", "null" ]
+          },
+          "maxScore" : {
+            "type" : "number"
+          },
+          "questions" : {
+            "$ref" : "#/components/schemas/JsonNode"
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "gradedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "answers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedAnswer"
+            }
+          }
+        },
+        "required" : [ "answers", "id", "maxScore", "questions", "startedAt", "status", "studySetId" ]
+      },
+      "ExportedConsent" : {
+        "type" : "object",
+        "properties" : {
+          "ageConfirmed15Plus" : {
+            "type" : "boolean"
+          },
+          "ageConfirmedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "termsVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "privacyVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "consentedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "ageConfirmed15Plus" ]
+      },
+      "ExportedDailyUsage" : {
+        "type" : "object",
+        "properties" : {
+          "day" : {
+            "type" : "string"
+          },
+          "counter" : {
+            "type" : "string"
+          },
+          "used" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "counter", "day", "used" ]
+      },
+      "ExportedDocument" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "title" : {
+            "type" : [ "string", "null" ]
+          },
+          "sourceKind" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          },
+          "subject" : {
+            "type" : [ "string", "null" ]
+          },
+          "pageCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "mime" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "sha256" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "originalDeletedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "errorCode" : {
+            "type" : [ "string", "null" ]
+          },
+          "pages" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedPage"
+            }
+          },
+          "chunkCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "chunkCount", "createdAt", "id", "mime", "pages", "sha256", "sizeBytes", "sourceKind", "status" ]
+      },
+      "ExportedEntitlement" : {
+        "type" : "object",
+        "properties" : {
+          "plan" : {
+            "type" : "string"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "store" : {
+            "type" : [ "string", "null" ]
+          },
+          "environment" : {
+            "type" : [ "string", "null" ]
+          },
+          "expiresAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "rcCustomerId" : {
+            "type" : [ "string", "null" ]
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "plan", "source", "status", "updatedAt" ]
+      },
+      "ExportedJob" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "progress" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "maxAttempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "startedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "errorCode" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "attempts", "createdAt", "id", "maxAttempts", "progress", "status", "type" ]
+      },
+      "ExportedPage" : {
+        "type" : "object",
+        "properties" : {
+          "pageNo" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "text" : {
+            "type" : "string"
+          },
+          "extraction" : {
+            "type" : "string"
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          },
+          "legibility" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "extraction", "pageNo", "text" ]
+      },
+      "ExportedProfile" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "firebaseUid" : {
+            "type" : [ "string", "null" ]
+          },
+          "email" : {
+            "type" : [ "string", "null" ]
+          },
+          "preferredLanguage" : {
+            "type" : [ "string", "null" ]
+          },
+          "ageConfirmed15Plus" : {
+            "type" : "boolean"
+          },
+          "ageConfirmedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "termsVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "privacyVersion" : {
+            "type" : [ "string", "null" ]
+          },
+          "consentedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "lastActiveAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "ageConfirmed15Plus", "createdAt", "id", "lastActiveAt" ]
+      },
+      "ExportedStudySet" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "documentIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "format" : "uuid"
+            }
+          },
+          "kinds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "options" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "content" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "language" : {
+            "type" : "string"
+          },
+          "answerType" : {
+            "type" : [ "string", "null" ]
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "errorCode" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "createdAt", "documentIds", "id", "kinds", "language", "status" ]
+      },
+      "ExportedUsage" : {
+        "type" : "object",
+        "properties" : {
+          "daily" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ExportedDailyUsage"
+            }
+          },
+          "totals" : {
+            "$ref" : "#/components/schemas/ExportedUsageTotals"
+          }
+        },
+        "required" : [ "daily", "totals" ]
+      },
+      "ExportedUsageTotals" : {
+        "type" : "object",
+        "properties" : {
+          "calls" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "inputTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "outputTokens" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "costUsd" : {
+            "type" : "number"
+          }
+        },
+        "required" : [ "calls", "costUsd", "inputTokens", "outputTokens" ]
+      },
+      "DocumentSummary" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "title" : {
+            "type" : [ "string", "null" ]
+          },
+          "sourceKind" : {
+            "type" : "string",
+            "enum" : [ "IMAGE", "PDF", "TEXT" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "RECEIVED", "PROCESSING", "READY", "FAILED" ]
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          },
+          "subject" : {
+            "type" : [ "string", "null" ]
+          },
+          "pageCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "mime" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "sha256" : {
+            "type" : "string"
+          },
+          "originalDeletedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "error" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "createdAt", "id", "mime", "sha256", "sizeBytes", "sourceKind", "status" ]
+      },
+      "DocumentDetail" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "title" : {
+            "type" : [ "string", "null" ]
+          },
+          "sourceKind" : {
+            "type" : "string",
+            "enum" : [ "IMAGE", "PDF", "TEXT" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "RECEIVED", "PROCESSING", "READY", "FAILED" ]
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          },
+          "subject" : {
+            "type" : [ "string", "null" ]
+          },
+          "pageCount" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "mime" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "sha256" : {
+            "type" : "string"
+          },
+          "originalDeletedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "error" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "pages" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PageView"
+            }
+          }
+        },
+        "required" : [ "createdAt", "id", "mime", "pages", "sha256", "sizeBytes", "sourceKind", "status" ]
+      },
+      "PageView" : {
+        "type" : "object",
+        "properties" : {
+          "pageNo" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "text" : {
+            "type" : "string"
+          },
+          "extraction" : {
+            "type" : "string",
+            "enum" : [ "OCR", "TEXT_LAYER", "PASTED" ]
+          },
+          "language" : {
+            "type" : [ "string", "null" ]
+          },
+          "legibility" : {
+            "type" : [ "string", "null" ]
+          },
+          "unreadable" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/JsonNode"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "model" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "extraction", "pageNo", "text" ]
+      },
+      "AttemptQuestionView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "question" : {
+            "type" : "string"
+          },
+          "options" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "response" : {
+            "oneOf" : [ {
+              "$ref" : "#/components/schemas/AnswerBody"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "correctIndex" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32"
+          },
+          "correct" : {
+            "type" : [ "boolean", "null" ]
+          },
+          "explanation" : {
+            "type" : [ "string", "null" ]
+          },
+          "modelAnswer" : {
+            "type" : [ "string", "null" ]
+          },
+          "rubric" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "score" : {
+            "type" : [ "number", "null" ],
+            "format" : "double"
+          },
+          "verdict" : {
+            "type" : [ "string", "null" ]
+          },
+          "feedback" : {
+            "type" : [ "string", "null" ]
+          },
+          "missingPoints" : {
+            "type" : [ "array", "null" ],
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "gradedBy" : {
+            "type" : [ "string", "null" ]
+          }
+        },
+        "required" : [ "id", "number", "question", "type" ]
+      },
+      "AttemptView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "studySetId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "score" : {
+            "type" : [ "number", "null" ],
+            "format" : "double"
+          },
+          "maxScore" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "questions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AttemptQuestionView"
+            }
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "finishedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "gradedAt" : {
+            "type" : [ "string", "null" ],
+            "format" : "date-time"
+          },
+          "jobId" : {
+            "type" : [ "string", "null" ],
+            "format" : "uuid"
+          }
+        },
+        "required" : [ "id", "maxScore", "questions", "startedAt", "status", "studySetId" ]
+      }
+    },
+    "securitySchemes" : {
+      "firebaseBearer" : {
+        "type" : "http",
+        "description" : "Firebase ID token. Email must be verified.",
+        "scheme" : "bearer",
+        "bearerFormat" : "JWT"
+      },
+      "devApiKey" : {
+        "type" : "apiKey",
+        "description" : "Dev and CI only. Not for the mobile client.",
+        "name" : "X-API-Key",
+        "in" : "header"
+      }
+    }
+  }
+}

@@ -17,5 +17,5 @@ data class EmbeddingBatch(
  * Implementations must not log [texts].
  */
 fun interface EmbeddingClient {
-    fun embed(texts: List<String>, model: String, timeout: Duration): EmbeddingBatch
+    fun embed(texts: List<String>, model: String, timeout: Duration, safetyIdentifier: String): EmbeddingBatch
 }

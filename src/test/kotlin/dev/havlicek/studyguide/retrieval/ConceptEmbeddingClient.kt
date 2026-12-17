@@ -14,7 +14,7 @@ import kotlin.math.sqrt
  * so a Czech question retrieves the English note. Unrelated text is a different axis and cosine is 0.
  */
 class ConceptEmbeddingClient : EmbeddingClient {
-    override fun embed(texts: List<String>, model: String, timeout: Duration): EmbeddingBatch =
+    override fun embed(texts: List<String>, model: String, timeout: Duration, safetyIdentifier: String): EmbeddingBatch =
         EmbeddingBatch(
             texts.map { vector(it) },
             texts.sumOf { (it.length + 3) / 4 }.coerceAtLeast(texts.size),

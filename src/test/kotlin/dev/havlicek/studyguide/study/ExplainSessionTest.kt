@@ -112,7 +112,7 @@ class ExplainSessionTest {
             LlmUsageRecorder(model.store, costs, props),
             props,
             OcrTransport { error("ocr is not used") },
-            dev.havlicek.studyguide.llm.EmbeddingClient { _, _, _ -> error("embed is not used") },
+            dev.havlicek.studyguide.llm.EmbeddingClient { _, _, _, _ -> error("embed is not used") },
             json,
         )
         val flux = gateway.stream(LlmRequest(user, Plan.FREE, LlmJob.EXPLAIN, userText = "Explain the note."))

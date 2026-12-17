@@ -6,6 +6,7 @@ import dev.havlicek.studyguide.api.ErrorCode
 import dev.havlicek.studyguide.auth.AppUserRepository
 import dev.havlicek.studyguide.llm.LlmGuard
 import dev.havlicek.studyguide.llm.Plan
+import dev.havlicek.studyguide.privacy.OpsMetrics
 import dev.havlicek.studyguide.llm.PlanResolver
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpHeaders
@@ -61,6 +62,7 @@ class PlanGuard(
     private val spend: LlmGuard,
     private val users: AppUserRepository,
     private val clock: Clock,
+    private val metrics: OpsMetrics,
 ) {
     fun resolve(userId: UUID, request: HttpServletRequest?, requested: Plan? = null): Plan =
         resolver.resolve(userId, request, requested)
@@ -170,6 +172,7 @@ class PlanGuard(
     ): ApiException {
         val (header, preferred) = language(userId, request)
         val retryAfter = Duration.between(clock.instant(), resetsAt).seconds.coerceAtLeast(1)
+        metrics.recordQuotaRejection(counter.name, plan.name)
         return ApiException(
             ErrorCode.QUOTA_EXCEEDED,
             ApiMessages.of(

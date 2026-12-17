@@ -100,6 +100,25 @@ studyguide:
     processor-enabled: ${REVENUECAT_PROCESSOR_ENABLED:true}
     stale-lock: ${REVENUECAT_STALE_LOCK:2m}
     request-timeout: ${REVENUECAT_REQUEST_TIMEOUT:10s}
+  retention:
+    # 12 months is a placeholder. Confirm RETENTION_INACTIVE_MONTHS before launch.
+    enabled: ${RETENTION_ENABLED:true}
+    inactive-months: ${RETENTION_INACTIVE_MONTHS:12}
+    failed-hours: ${RETENTION_FAILED_HOURS:24}
+    cron: "${RETENTION_CRON:0 15 3 * * *}"
+  rate-limit:
+    # In-process counters. One app instance. See the README.
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    uploads-per-minute: ${RATE_LIMIT_UPLOADS_PER_MINUTE:30}
+    uploads-per-ip-per-minute: ${RATE_LIMIT_UPLOADS_PER_IP_PER_MINUTE:120}
+    asks-per-minute: ${RATE_LIMIT_ASK_PER_MINUTE:30}
+    asks-per-ip-per-minute: ${RATE_LIMIT_ASK_PER_IP_PER_MINUTE:120}
+    explain-per-minute: ${RATE_LIMIT_EXPLAIN_PER_MINUTE:20}
+    explain-per-ip-per-minute: ${RATE_LIMIT_EXPLAIN_PER_IP_PER_MINUTE:80}
+    export-per-minute: ${RATE_LIMIT_EXPORT_PER_MINUTE:2}
+    export-per-ip-per-minute: ${RATE_LIMIT_EXPORT_PER_IP_PER_MINUTE:10}
+    billing-sync-per-minute: ${RATE_LIMIT_BILLING_SYNC_PER_MINUTE:${studyguide.revenuecat.sync-per-minute:6}}
+    billing-sync-per-ip-per-minute: ${RATE_LIMIT_BILLING_SYNC_PER_IP_PER_MINUTE:60}
   jobs:
     worker-count: ${JOBS_WORKER_COUNT:2}
     poll-interval: ${JOBS_POLL_INTERVAL:500ms}
@@ -159,7 +178,7 @@ studyguide:
     enabled: ${LLM_ENABLED:true}
     # DEV and EVAL share the dev/eval budget. PROD does not.
     environment: ${LLM_ENVIRONMENT:DEV}
-    safety-identifier-salt: ${LLM_SAFETY_IDENTIFIER_SALT:}
+    safety-identifier-salt: ${SAFETY_ID_SALT:${LLM_SAFETY_IDENTIFIER_SALT:}}
     # Input tokens above this count are priced times long-context-price-factor.
     long-context-input-limit: 272000
     # 1.0 means no change — verify on the OpenAI pricing page before raising it.
@@ -214,11 +233,31 @@ server:
     max-http-form-post-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
     max-swallow-size: ${MULTIPART_MAX_REQUEST_SIZE:600MB}
 
+# LOG_FORMAT=json selects ECS (see LogFormatEnvironmentPostProcessor). Unset stays plain text.
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %5p [%X{requestId:-}] [%X{userIdHash:-}] %logger{36} : %m%n%wEx"
+
+springdoc:
+  api-docs:
+    enabled: ${OPENAPI_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${OPENAPI_UI_ENABLED:false}
+
+info:
+  app:
+    name: ai-study-guide-backend
+    description: AI Study Guide API
+
 management:
   endpoints:
     web:
       exposure:
-        include: health
+        # health on the public port. Add info,prometheus only together with MANAGEMENT_SERVER_PORT.
+        include: ${MANAGEMENT_ENDPOINTS:health}
   endpoint:
     health:
       show-details: never
+  info:
+    env:
+      enabled: true

@@ -4,12 +4,19 @@ import dev.havlicek.studyguide.auth.AppUser
 import dev.havlicek.studyguide.auth.AppUserRepository
 import dev.havlicek.studyguide.auth.ConsentProperties
 import dev.havlicek.studyguide.auth.CurrentCaller
+import dev.havlicek.studyguide.privacy.AccountDeletionService
+import dev.havlicek.studyguide.privacy.AccountExport
+import dev.havlicek.studyguide.privacy.AccountExportService
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 import java.util.UUID
@@ -75,6 +82,8 @@ data class ConsentRequest(
 class MeController(
     private val users: AppUserRepository,
     private val consent: ConsentProperties,
+    private val deletion: AccountDeletionService,
+    private val exports: AccountExportService,
 ) {
     /** The authenticated user's profile. Reachable before consent, so the client can see which versions to accept. */
     @GetMapping("/me")
@@ -113,4 +122,24 @@ class MeController(
             ?: throw ApiException(ErrorCode.UNAUTHENTICATED, "User no longer exists")
         return MeResponse.of(saved, caller, consent)
     }
+
+    /**
+     * Hard-deletes everything this account owns and returns 204. Not consent-gated.
+     * A missing user is also 204. With an API key, the key dies with the user, so the next call is 401.
+     * A later Firebase sign-in creates a new empty user; deleting that user is another 204.
+     * The Firebase account itself is deleted by the client, not here.
+     */
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(caller: CurrentCaller) {
+        deletion.delete(caller.userId)
+    }
+
+    /**
+     * JSON file of the data stored about this user. Embeddings are a chunk count, not vectors.
+     * Not consent-gated. Limited to a few downloads per minute.
+     */
+    @GetMapping("/me/export", produces = ["application/json"])
+    fun export(caller: CurrentCaller): ResponseEntity<AccountExport> =
+        exports.export(caller.userId) ?: throw ApiException(ErrorCode.UNAUTHENTICATED, "User no longer exists")
 }

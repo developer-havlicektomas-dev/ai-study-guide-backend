@@ -36,6 +36,8 @@ class ConsentRouteCoverageTest {
         assertTrue(routes.any { it.method == "POST" && it.path == "/api/v1/dev/jobs/dummy" }, "scanner missed the dummy job: $routes")
         assertTrue(routes.any { it.method == "POST" && it.path == "/api/v1/billing/sync" }, "scanner missed POST /billing/sync: $routes")
         assertTrue(routes.any { it.method == "POST" && it.path == "/webhooks/revenuecat" }, "scanner missed the RevenueCat webhook: $routes")
+        assertTrue(routes.any { it.method == "DELETE" && it.path == "/api/v1/me" }, "scanner missed DELETE /me: $routes")
+        assertTrue(routes.any { it.method == "GET" && it.path == "/api/v1/me/export" }, "scanner missed GET /me/export: $routes")
 
         val mutating = routes.filter { it.method in MUTATING }
         assertTrue(mutating.isNotEmpty())
@@ -52,6 +54,9 @@ class ConsentRouteCoverageTest {
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
         assertFalse(ConsentPaths.requires("GET", "/api/v1/plans"))
         assertFalse(ConsentPaths.requires("GET", "/api/v1/usage"))
+        assertFalse(ConsentPaths.requires("GET", "/api/v1/me/export"))
+        assertFalse(ConsentPaths.requires("DELETE", "/api/v1/me"))
+        assertTrue(ConsentPaths.exempt("DELETE", "/api/v1/me"))
     }
 
     private fun discover(): List<Route> {

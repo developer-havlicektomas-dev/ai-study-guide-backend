@@ -17,7 +17,9 @@ import java.util.UUID
 data class TextDocumentRequest(
     val title: String? = null,
     val text: String? = null,
-)
+) {
+    override fun toString(): String = "TextDocumentRequest(titleChars=${title?.length ?: 0}, textChars=${text?.length ?: 0})"
+}
 
 @RestController
 @RequestMapping("/api/v1/documents")

@@ -153,7 +153,7 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             log.warn("Upstream LLM call failed: {} ({})", upstream.code, e.javaClass.name)
             respond(upstream.code.problem(upstream.detail), upstream.retryAfterSeconds?.let { mapOf(HttpHeaders.RETRY_AFTER to it.toString()) }.orEmpty())
         } else {
-            log.error("Unhandled exception", e)
+            log.error("Unhandled exception {}", e.javaClass.name)
             respond(ErrorCode.INTERNAL_ERROR.problem("Something went wrong on our side."))
         }
     }

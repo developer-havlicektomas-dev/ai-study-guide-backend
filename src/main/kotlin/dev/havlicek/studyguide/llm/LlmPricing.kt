@@ -95,7 +95,7 @@ data class LlmProperties(
     /** Kill switch. false → every gateway call is 503 LLM_DISABLED, before any cap is consulted. */
     val enabled: Boolean = true,
     val environment: LlmEnvironment = LlmEnvironment.DEV,
-    /** Prepended to the user id before SHA-256. Empty is allowed; the hash is still not the raw id. */
+    /** HMAC-SHA256 key for `safety_identifier`. From `SAFETY_ID_SALT`, with `LLM_SAFETY_IDENTIFIER_SALT` as a fallback. Empty is allowed; the result is still not the raw id. */
     val safetyIdentifierSalt: String = "",
     /** Prompts with more input tokens than this are multiplied by [longContextPriceFactor]. */
     val longContextInputLimit: Long = LlmDefaults.LONG_CONTEXT_TOKENS,

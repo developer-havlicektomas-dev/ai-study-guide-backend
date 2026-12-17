@@ -8,6 +8,7 @@ import java.sql.ResultSet
 import java.sql.Types
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /** Row of `app_user`. Consent is "confirmed 15+" plus the terms and privacy versions. No date of birth. */
@@ -22,6 +23,7 @@ data class AppUser(
     val privacyVersion: String?,
     val consentedAt: Instant?,
     val createdAt: Instant,
+    val lastActiveAt: Instant,
 ) {
     fun hasCurrentConsent(termsVersion: String, privacyVersion: String): Boolean =
         ageConfirmed15Plus && this.termsVersion == termsVersion && this.privacyVersion == privacyVersion && consentedAt != null
@@ -34,7 +36,7 @@ class AppUserRepository(private val jdbc: JdbcClient) {
     fun findActive(id: UUID): AppUser? = jdbc.sql(
         """
         SELECT id, firebase_uid, email, preferred_language, age_confirmed_15_plus, age_confirmed_at,
-               terms_version, privacy_version, consented_at, created_at
+               terms_version, privacy_version, consented_at, created_at, last_active_at
         FROM app_user WHERE id = :id AND deleted_at IS NULL
         """.trimIndent()
     ).param("id", id).query { rs, _ -> rs.toAppUser() }.optional().orElse(null)
@@ -43,7 +45,7 @@ class AppUserRepository(private val jdbc: JdbcClient) {
     fun findActiveByFirebaseUid(firebaseUid: String): AppUser? = jdbc.sql(
         """
         SELECT id, firebase_uid, email, preferred_language, age_confirmed_15_plus, age_confirmed_at,
-               terms_version, privacy_version, consented_at, created_at
+               terms_version, privacy_version, consented_at, created_at, last_active_at
         FROM app_user WHERE firebase_uid = :uid AND deleted_at IS NULL
         """.trimIndent()
     ).param("uid", firebaseUid).query { rs, _ -> rs.toAppUser() }.optional().orElse(null)
@@ -95,6 +97,17 @@ class AppUserRepository(private val jdbc: JdbcClient) {
         return findActive(userId)
     }
 
+    /** At most one write per UTC day. A row already stamped today is left alone. */
+    fun touchLastActive(userId: UUID, now: Instant) {
+        val start = now.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay().toInstant(ZoneOffset.UTC)
+        jdbc.sql(
+            """
+            UPDATE app_user SET last_active_at = :now
+            WHERE id = :id AND deleted_at IS NULL AND last_active_at < :start
+            """.trimIndent()
+        ).param("id", userId).param("now", now.atOffset(ZoneOffset.UTC)).param("start", start.atOffset(ZoneOffset.UTC)).update()
+    }
+
     private fun ResultSet.toAppUser() = AppUser(
         id = getObject("id", UUID::class.java),
         firebaseUid = getString("firebase_uid"),
@@ -106,5 +119,6 @@ class AppUserRepository(private val jdbc: JdbcClient) {
         privacyVersion = getString("privacy_version"),
         consentedAt = getObject("consented_at", OffsetDateTime::class.java)?.toInstant(),
         createdAt = getObject("created_at", OffsetDateTime::class.java).toInstant(),
+        lastActiveAt = getObject("last_active_at", OffsetDateTime::class.java).toInstant(),
     )
 }

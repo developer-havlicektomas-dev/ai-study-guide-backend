@@ -12,17 +12,14 @@ import org.slf4j.LoggerFactory
 import org.springframework.dao.DataAccessException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.ResponseEntity
-import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayOutputStream
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 private const val MAX_WEBHOOK_BODY = 256 * 1024
 
@@ -135,21 +132,12 @@ data class BillingSyncResponse(
 class BillingSyncController(
     private val users: AppUserRepository,
     private val sync: RevenueCatSync,
-    private val limiter: SyncRateLimiter,
     private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     @PostMapping("/sync")
     fun sync(caller: CurrentCaller): BillingSyncResponse {
-        val retryAfter = limiter.retryAfter(caller.userId)
-        if (retryAfter != null) {
-            throw ApiException(
-                ErrorCode.RATE_LIMITED,
-                "Too many billing sync requests",
-                headers = mapOf(HttpHeaders.RETRY_AFTER to retryAfter.toString()),
-            )
-        }
         val user = users.findActive(caller.userId) ?: throw ApiException(ErrorCode.NOT_FOUND, "User not found")
         if (user.firebaseUid.isNullOrBlank()) {
             throw ApiException(ErrorCode.UNPROCESSABLE, "This user has no Firebase uid to sync")
@@ -179,36 +167,6 @@ class BillingSyncController(
             applied = outcome.applied,
             detail = outcome.detail,
         )
-    }
-}
-
-/** Rolling one-minute window per user. In-process: one app instance, which is what this service runs as. */
-@Component
-class SyncRateLimiter(
-    props: RevenueCatProperties,
-    private val clock: Clock,
-) {
-    private val limit = props.syncPerMinute
-    private val windows = ConcurrentHashMap<UUID, Window>()
-
-    /** Null when the call is allowed. Otherwise whole seconds until the oldest hit leaves the window. */
-    fun retryAfter(userId: UUID): Long? {
-        val window = windows.computeIfAbsent(userId) { Window() }
-        val now = clock.instant()
-        synchronized(window) {
-            val cutoff = now.minus(Duration.ofMinutes(1))
-            window.hits.removeIf { !it.isAfter(cutoff) }
-            if (window.hits.size >= limit) {
-                val oldest = window.hits.minOrNull() ?: now
-                return Duration.between(now, oldest.plus(Duration.ofMinutes(1))).seconds.coerceAtLeast(1)
-            }
-            window.hits += now
-            return null
-        }
-    }
-
-    private class Window {
-        val hits = ArrayList<Instant>()
     }
 }
 

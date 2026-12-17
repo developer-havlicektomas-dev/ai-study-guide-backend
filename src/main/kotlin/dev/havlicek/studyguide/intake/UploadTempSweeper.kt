@@ -35,7 +35,7 @@ class UploadTempSweeper(
             storage.ensureBase()
             sweep()
         } catch (e: Exception) {
-            log.error("upload temp startup sweep failed", e)
+            log.error("upload temp startup sweep failed ({})", e.javaClass.simpleName)
         }
         val worker = Thread.ofVirtual().name("upload-temp-sweeper").unstarted { loop() }
         thread = worker
@@ -64,7 +64,7 @@ class UploadTempSweeper(
             try {
                 sweep()
             } catch (e: Exception) {
-                log.error("upload temp sweep failed", e)
+                log.error("upload temp sweep failed ({})", e.javaClass.simpleName)
             }
         }
     }

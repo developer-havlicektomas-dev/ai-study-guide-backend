@@ -15,6 +15,8 @@ spring:
 studyguide:
   jobs:
     worker-count: 0
+  retention:
+    enabled: false
   # Shared by every @ActiveProfiles("test") context. The sweeper thread stays quiet; startup still sweeps once.
   uploads:
     temp-dir: build/test-uploads

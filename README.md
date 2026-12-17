@@ -54,6 +54,10 @@ No RevenueCat project or key is required to build or test.
 paths on each configured model and writes a routing report. `./gradlew build` runs the eval unit tests and
 does not call a model.
 
+**Phase 14**: privacy and ops. `DELETE /api/v1/me` removes the account. `GET /api/v1/me/export` downloads the
+stored data. A daily job drops inactive notes and failed uploads. Logs stay free of note text. Responses
+calls send `store: false` and an HMAC safety id. See the privacy checklist below and `docs/PRIVACY_NOTES.md`.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -179,7 +183,8 @@ Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/referen
 | `DEV_API_KEY` | optional dev/CI user | **secret**, ≥ 32 chars; only its SHA-256 is stored |
 | `LLM_ENABLED` | kill switch | default `true`; `false` → 503 `LLM_DISABLED` |
 | `LLM_ENVIRONMENT` | ledger `environment` | `DEV` (default), `EVAL` or `PROD`. DEV and EVAL share the dev budget |
-| `LLM_SAFETY_IDENTIFIER_SALT` | Responses `safety_identifier` | optional; SHA-256 of `salt + userId` |
+| `SAFETY_ID_SALT` | Responses `safety_identifier` | HMAC-SHA256 key. Preferred. Not the raw user id |
+| `LLM_SAFETY_IDENTIFIER_SALT` | same salt, fallback | used only when `SAFETY_ID_SALT` is unset |
 | `LLM_GLOBAL_DAILY_USD` | all users, UTC day | default `5` |
 | `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.50`. Same value as the plan catalogue |
 | `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `15`. Same value as the plan catalogue |
@@ -253,6 +258,21 @@ Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/referen
 | `REVENUECAT_API_BASE_URL` | REST origin | default `https://api.revenuecat.com`. Use a local mock if you have no project |
 | `REVENUECAT_ACCEPT_SANDBOX` | sandbox events | default `false`. `true` processes `environment=SANDBOX` |
 | `REVENUECAT_PRO_ENTITLEMENT_ID` | PRO mapping | default `pro`. Set the real `entitlement_id` (often `entl…`) |
+| `RETENTION_INACTIVE_MONTHS` | inactive notes | default `12`. **Confirm with Tomas before launch.** Deletes documents and derived rows, not the account |
+| `RETENTION_FAILED_HOURS` | failed uploads | default `24`. Pages, chunks and temp files of a FAILED or CANCELLED extract |
+| `RETENTION_CRON` | retention schedule | default `0 15 3 * * *` (03:15). One run at a time via an advisory lock |
+| `RETENTION_ENABLED` | retention scheduler | default `true`. Tests set it false and call the job directly |
+| `LOG_FORMAT` | console logs | `json` or `ecs` → ECS JSON. `logstash` → logstash. Unset stays plain text |
+| `RATE_LIMIT_ENABLED` | in-process limiter | default `true`. One app instance. A second process does not share the counters |
+| `RATE_LIMIT_UPLOADS_PER_MINUTE` | `POST /documents` and `/documents/text` | default `30` per user. IP default `120` (`RATE_LIMIT_UPLOADS_PER_IP_PER_MINUTE`) |
+| `RATE_LIMIT_ASK_PER_MINUTE` | `POST /ask` | default `30` per user. IP default `120` (`RATE_LIMIT_ASK_PER_IP_PER_MINUTE`) |
+| `RATE_LIMIT_EXPLAIN_PER_MINUTE` | explain stream | default `20` per user. IP default `80` |
+| `RATE_LIMIT_EXPORT_PER_MINUTE` | `GET /me/export` | default `2` per user. IP default `10` |
+| `RATE_LIMIT_BILLING_SYNC_PER_MINUTE` | `POST /billing/sync` | falls back to `REVENUECAT_SYNC_PER_MINUTE` (default `6`). IP default `60` |
+| `MANAGEMENT_SERVER_PORT` | actuator | unset → only `/actuator/health` on the API port. Set a different private port to move health, info and prometheus there. Do not publish that port |
+| `MANAGEMENT_ENDPOINTS` | actuator exposure | default `health`. Use `health,info,prometheus` only with `MANAGEMENT_SERVER_PORT` |
+| `OPENAPI_DOCS_ENABLED` | `/v3/api-docs` | default `false`. `./gradlew generateOpenApi` writes `docs/openapi.json` |
+| `OPENAPI_UI_ENABLED` | Swagger UI | default `false`. Leave it off in production |
 
 ## LLM gateway (Phase 2)
 
@@ -264,7 +284,9 @@ the caller's UTC-month cap (429 `MONTHLY_CAP_REACHED`) → dev/eval budget on DE
 `LLM_RATE_LIMITED`). Prompts and note text are never logged or copied into errors.
 
 Spring AI's Responses model always sends `store: false` (the option is not configurable). Every Responses call also
-sends `safetyIdentifier` = SHA-256 hex of `LLM_SAFETY_IDENTIFIER_SALT + userId`.
+sends `safetyIdentifier` = HMAC-SHA256 of the user id, keyed with `SAFETY_ID_SALT` (or `LLM_SAFETY_IDENTIFIER_SALT`
+when the new name is unset). The raw id and the email are not sent. The embeddings API has no `store` flag and no
+`safety_identifier`; the same hash is sent as the `user` field.
 
 ### Profiles (`studyguide.llm.profiles.<JOB>.<PLAN>`)
 
@@ -706,7 +728,20 @@ The entitlement id from REST (`REVENUECAT_PRO_ENTITLEMENT_ID`, default `pro`) ma
 - A local server checked the v2 path, the bearer header, pagination, a 404, and that `next_page` cannot leave the configured host.
 - With a real project and `REVENUECAT_ACCEPT_SANDBOX=true`, a sandbox purchase whose app user id is the Firebase uid should flip the plan through this path. That step has not been run.
 
-## API (Phase 1 through 12)
+## Privacy checklist
+
+Not legal advice. Tomas owns the policy text. The notes for that text are in `docs/PRIVACY_NOTES.md`.
+
+- [ ] Confirm `RETENTION_INACTIVE_MONTHS` (the code default is 12, and that number is not a legal decision).
+- [ ] Sign DPAs with OpenAI, Google (Firebase Auth), RevenueCat, Hetzner Cloud (Germany) and Cloudflare (R2, EU) before launch.
+- [ ] Keep `store: false` on every Responses call and set `SAFETY_ID_SALT` in the host environment.
+- [ ] Leave `OPENAPI_UI_ENABLED` off in production. Leave `MANAGEMENT_SERVER_PORT` unset for a public health check only, or set it to a private port (that moves health, info and prometheus off the API port).
+- [ ] Run one app instance, or replace the in-process rate limiter before adding a second.
+- [ ] Delete the Firebase account in the client. `DELETE /api/v1/me` deletes this server's data only.
+- [ ] Age gate stays 15+ (Czech Act 110/2019 §7). The server stores the confirmation, not a birth date.
+- [ ] Do not log note text, prompts, model output, emails or raw user ids. `LOG_FORMAT=json` adds `requestId` and `userIdHash` only.
+
+## API (Phase 1 through 14)
 
 Authentication on the routes below is `X-API-Key` or, when Firebase is enabled, `Authorization: Bearer`.
 Firebase callers need current consent before upload, explain, study-set creation, ask, and attempts.
@@ -718,6 +753,8 @@ Firebase callers need current consent before upload, explain, study-set creation
 | `POST /webhooks/revenuecat` | RevenueCat `Authorization` | not Firebase. Optional HMAC. 200 before REST. Duplicate event id is a no-op |
 | `POST /api/v1/billing/sync` | API key or Firebase | consent required. Re-reads REST and updates a REVENUECAT row. 429 after 6/minute. Does not overwrite MANUAL |
 | `GET /api/v1/me` | API key or Firebase | id, email, consent status, required versions. Works before consent |
+| `DELETE /api/v1/me` | API key or Firebase | 204. Deletes the account and everything it owns. Not consent-gated. The API key dies with the user, so the next call is 401. A later Firebase sign-in creates a new empty user; deleting that user is another 204. Firebase account deletion stays in the client |
+| `GET /api/v1/me/export` | API key or Firebase | JSON attachment of the stored profile, consent, plan, usage, documents (page text, chunk count, no vectors), study sets, attempts and job metadata. Not consent-gated. 429 after 2/minute |
 | `POST /api/v1/me/consent` | API key or Firebase | `{ageConfirmed15Plus, termsVersion, privacyVersion}`. False age or a wrong version is 422. Works before consent |
 | `GET /api/v1/usage` | `X-API-Key` | plan, daily used/remaining per counter, pages today, month-to-date USD against the cap, UTC reset times, plus the token totals |
 | `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway. Counts against the daily slot |

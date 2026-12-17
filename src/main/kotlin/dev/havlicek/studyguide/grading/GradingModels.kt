@@ -104,7 +104,10 @@ data class AnswerRequest(
     val selectedOptionIndex: Int? = null,
     val value: Boolean? = null,
     val text: String? = null,
-)
+) {
+    override fun toString(): String =
+        "AnswerRequest(selectedOptionIndex=$selectedOptionIndex, value=$value, textChars=${text?.length ?: 0})"
+}
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class QuestionPrompt(

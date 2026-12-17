@@ -5,9 +5,9 @@ import com.openai.models.responses.ResponseUsage
 import dev.havlicek.studyguide.api.ApiException
 import dev.havlicek.studyguide.api.ErrorCode
 import dev.havlicek.studyguide.api.UpstreamErrors
-import dev.havlicek.studyguide.auth.ApiKeyHasher
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import dev.havlicek.studyguide.usage.NewLlmUsage
+import dev.havlicek.studyguide.privacy.OpsMetrics
 import org.slf4j.LoggerFactory
 import org.springframework.ai.chat.client.AdvisorParams
 import org.springframework.ai.chat.client.ChatClient
@@ -23,8 +23,11 @@ import org.springframework.stereotype.Component
 import reactor.core.publisher.Flux
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
+import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /** What one gateway call is allowed to know about the caller. The text never leaves this object into a log or an error. */
 data class LlmRequest(
@@ -122,8 +125,17 @@ internal object CallTicketHolder {
     fun clear() = local.remove()
 }
 
-/** SHA-256 hex of `salt + userId`. The salt comes from the environment; an empty salt still hides the raw id. */
-internal fun safetyIdentifier(userId: UUID, salt: String): String = ApiKeyHasher.sha256Hex(salt + userId.toString())
+/**
+ * HMAC-SHA256 hex of the user id, keyed with [salt] (`SAFETY_ID_SALT`).
+ * The raw id and the email are never sent. An empty salt still uses a key, so the result is not the id.
+ */
+internal fun safetyIdentifier(userId: UUID, salt: String): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    val raw = salt.toByteArray(Charsets.UTF_8)
+    val key = if (raw.isEmpty()) byteArrayOf(0) else raw
+    mac.init(SecretKeySpec(key, "HmacSHA256"))
+    return HexFormat.of().formatHex(mac.doFinal(userId.toString().toByteArray(Charsets.UTF_8)))
+}
 
 internal fun Usage?.toTokens(): TokenUsage {
     this ?: return TokenUsage()
@@ -148,6 +160,7 @@ class LlmUsageRecorder(
     private val store: LlmUsageStore,
     private val costs: CostCalculator,
     private val props: LlmProperties,
+    private val metrics: OpsMetrics? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -157,6 +170,16 @@ class LlmUsageRecorder(
         val cost = costs.costUsd(ticket.model, usage.inputTokens, usage.cachedTokens, usage.outputTokens)
         ticket.costUsd = cost
         val latency = ticket.elapsed()
+        runCatching {
+            metrics?.recordLlm(
+                ticket.operation.name,
+                ticket.model,
+                ticket.plan.name,
+                usage.inputTokens,
+                usage.outputTokens,
+                cost,
+            )
+        }
         runCatching {
             store.record(
                 NewLlmUsage(
@@ -306,7 +329,12 @@ class LlmGateway(
         val profile = profiles.resolve(LlmJob.EMBED, request.plan)
         val ticket = CallTicket(request.userId, request.jobId, LlmJob.EMBED, request.plan, profile.model, null)
         try {
-            val batch = embeddings.embed(request.texts, profile.model, profile.timeout)
+            val batch = embeddings.embed(
+                request.texts,
+                profile.model,
+                profile.timeout,
+                safetyIdentifier(request.userId, props.safetyIdentifierSalt),
+            )
             ticket.usage = TokenUsage(inputTokens = batch.inputTokens.coerceAtLeast(0))
             recorder.recordOnce(ticket)
             if (batch.vectors.size != request.texts.size || batch.vectors.any { it.size != EMBEDDING_DIMENSIONS }) {

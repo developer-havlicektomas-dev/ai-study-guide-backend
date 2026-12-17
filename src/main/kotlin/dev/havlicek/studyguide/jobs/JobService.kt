@@ -2,7 +2,9 @@ package dev.havlicek.studyguide.jobs
 
 import dev.havlicek.studyguide.api.ApiException
 import dev.havlicek.studyguide.api.ErrorCode
+import dev.havlicek.studyguide.privacy.OpsMetrics
 import org.springframework.stereotype.Service
+import java.time.Duration
 import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.Instant
@@ -14,6 +16,7 @@ class JobService(
     private val finalizer: JobFinalizer,
     private val props: JobProperties,
     private val clock: Clock,
+    private val metrics: OpsMetrics,
 ) {
     /**
      * Inserts a job, or returns the id already stored for this user and [idempotencyKey].
@@ -43,13 +46,20 @@ class JobService(
 
     /** Queued jobs become CANCELLED here. Running jobs only record the request; the handler stops itself. */
     fun cancel(userId: UUID, id: UUID): JobView {
-        when (store.requestCancel(userId, id)) {
+        val outcome = store.requestCancel(userId, id)
+        when (outcome) {
             CancelOutcome.NOT_FOUND -> throw ApiException(ErrorCode.NOT_FOUND, "Job not found")
             CancelOutcome.CONFLICT -> throw ApiException(ErrorCode.CONFLICT, "This job is already finished")
             CancelOutcome.CANCELLED -> finalizer.run(id)
             CancelOutcome.REQUESTED -> Unit
         }
-        return requireOwned(userId, id).toView()
+        val view = requireOwned(userId, id).toView()
+        if (outcome == CancelOutcome.CANCELLED) {
+            val start = view.startedAt ?: view.createdAt
+            val end = view.finishedAt ?: clock.instant()
+            metrics.recordJob(view.type.name, "CANCELLED", Duration.between(start, end).toMillis().coerceAtLeast(0))
+        }
+        return view
     }
 
     private fun requireOwned(userId: UUID, id: UUID): JobRecord =

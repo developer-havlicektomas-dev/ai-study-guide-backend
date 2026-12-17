@@ -1,5 +1,6 @@
 package dev.havlicek.studyguide.jobs
 
+import dev.havlicek.studyguide.privacy.OpsMetrics
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import org.springframework.stereotype.Component
@@ -37,7 +38,7 @@ class JobFinalizer(
             } catch (e: Exception) {
                 // The timestamp is already set, so we do not run the chain again. Hooks must be idempotent
                 // for the crash window; a throw here is logged and the remaining hooks still run.
-                log.error("onFinally hook {} failed for job {}", hook.javaClass.simpleName, jobId, e)
+                log.error("onFinally hook {} failed for job {} ({})", hook.javaClass.simpleName, jobId, e.javaClass.simpleName)
             }
         }
     }
@@ -51,6 +52,7 @@ class JobRunner(
     private val props: JobProperties,
     private val runtime: JobRuntime,
     private val clock: Clock,
+    private val metrics: OpsMetrics,
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(javaClass)
     private val threads = mutableListOf<Thread>()
@@ -110,7 +112,7 @@ class JobRunner(
                 if (!runtime.isRunning()) return
                 log.warn("job worker {} interrupted", worker)
             } catch (e: Exception) {
-                log.error("job worker {} failed", worker, e)
+                log.error("job worker {} failed ({})", worker, e.javaClass.simpleName)
                 sleep(props.pollInterval)
             }
         }
@@ -124,7 +126,7 @@ class JobRunner(
             } catch (e: InterruptedException) {
                 if (!runtime.isRunning()) return
             } catch (e: Exception) {
-                log.error("job housekeeping failed", e)
+                log.error("job housekeeping failed ({})", e.javaClass.simpleName)
             }
             sleep(props.pollInterval)
         }
@@ -155,6 +157,7 @@ class JobRunner(
         when (outcome) {
             WriteOutcome.APPLIED -> {
                 log.info("job {} {} attempt {}/{} terminal", job.id, job.type, job.attempt, job.maxAttempts)
+                record(job, store.statusOf(job.id)?.name ?: "SUCCEEDED")
                 finalizer.run(job.id)
             }
             WriteOutcome.CANCELLED -> finishCancel(job)
@@ -165,12 +168,14 @@ class JobRunner(
     private fun finishCancel(job: ClaimedJob) {
         if (store.markCancelled(job)) {
             log.info("job {} cancelled on attempt {}", job.id, job.attempt)
+            record(job, "CANCELLED")
             finalizer.run(job.id)
         }
     }
 
     private fun retryOrFail(job: ClaimedJob, error: Exception) {
         val message = (error.message ?: error.javaClass.simpleName).take(500)
+        val logged = error.javaClass.simpleName
         try {
             if (store.isCancelRequested(job.id, job.worker)) {
                 finishCancel(job)
@@ -183,18 +188,26 @@ class JobRunner(
             return
         }
         if (job.attempt >= job.maxAttempts) {
-            log.info("job {} failed after {}/{}: {}", job.id, job.attempt, job.maxAttempts, message)
+            log.info("job {} failed after {}/{} ({})", job.id, job.attempt, job.maxAttempts, logged)
             wrote(store.markFailed(job, "JOB_FAILED", message), job)
             return
         }
         val delay = JobBackoff.delay(job.attempt, props.retryBase, props.retryCap, ThreadLocalRandom.current().nextDouble())
         val retryMessage = "attempt ${job.attempt} failed; retrying"
-        log.info("job {} {} ({}); next attempt after {}", job.id, retryMessage, message, delay)
+        log.info("job {} {} ({}); next attempt after {}", job.id, retryMessage, logged, delay)
         when (store.requeue(job, Instant.now(clock).plus(delay), retryMessage)) {
             WriteOutcome.APPLIED -> Unit
             WriteOutcome.CANCELLED -> finishCancel(job)
             WriteOutcome.LOST -> log.warn("job {} could not be requeued", job.id)
         }
+    }
+
+    private fun record(job: ClaimedJob, outcome: String) {
+        val row = store.find(job.id) ?: return
+        val start = row.startedAt ?: row.createdAt
+        val end = row.finishedAt ?: clock.instant()
+        val latency = Duration.between(start, end).toMillis().coerceAtLeast(0)
+        metrics.recordJob(job.type.name, outcome, latency)
     }
 
     private fun sleep(duration: Duration) {

@@ -35,6 +35,11 @@ import org.springframework.web.context.request.NativeWebRequest
 import org.springframework.web.filter.OncePerRequestFilter
 import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.method.support.ModelAndViewContainer
+import dev.havlicek.studyguide.privacy.ActivityTracker
+import dev.havlicek.studyguide.privacy.RateLimitInterceptor
+import dev.havlicek.studyguide.privacy.UserHashInterceptor
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.security.web.util.matcher.RequestMatcher
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import tools.jackson.databind.json.JsonMapper
@@ -146,6 +151,8 @@ class SecurityConfig {
         keys: ApiKeyRepository,
         users: AppUserRepository,
         firebase: FirebaseProperties,
+        @Value("\${server.port:8080}") serverPort: Int,
+        @Value("\${management.server.port:0}") managementPort: Int,
     ): SecurityFilterChain {
         val decoder = if (firebase.enabled) FirebaseTokens.decoder(firebase) else null
         http {
@@ -160,6 +167,13 @@ class SecurityConfig {
                 authorize(DispatcherTypeRequestMatcher(DispatcherType.ERROR), permitAll)
                 authorize("/actuator/health", permitAll)
                 authorize("/actuator/health/**", permitAll)
+                // info and prometheus are reachable only on a different MANAGEMENT_SERVER_PORT.
+                authorize(ActuatorOnManagementPort(managementPort, serverPort), permitAll)
+                authorize("/actuator/**", denyAll)
+                authorize("/v3/api-docs", permitAll)
+                authorize("/v3/api-docs/**", permitAll)
+                authorize("/swagger-ui.html", permitAll)
+                authorize("/swagger-ui/**", permitAll)
                 authorize("/api/v1/plans", permitAll)
                 // RevenueCat authenticates this POST itself. Firebase must not treat its Authorization header as a bearer token.
                 authorize(HttpMethod.POST, "/webhooks/revenuecat", permitAll)
@@ -225,13 +239,39 @@ class CurrentCallerArgumentResolver : HandlerMethodArgumentResolver {
         ?: throw BadCredentialsException("Not authenticated")
 }
 
+/**
+ * Actuator routes other than health are allowed only when this request arrived on the management port
+ * and that port is not the public server port. Set MANAGEMENT_SERVER_PORT to a private port and
+ * MANAGEMENT_ENDPOINTS to `health,info,prometheus`. On the public port those routes are denied.
+ */
+class ActuatorOnManagementPort(
+    private val managementPort: Int,
+    private val serverPort: Int,
+) : RequestMatcher {
+    override fun matches(request: jakarta.servlet.http.HttpServletRequest): Boolean {
+        if (managementPort <= 0 || managementPort == serverPort) return false
+        val path = request.requestURI.removePrefix(request.contextPath)
+        if (!path.startsWith("/actuator/") && path != "/actuator") return false
+        if (path == "/actuator/health" || path.startsWith("/actuator/health/")) return false
+        return request.localPort == managementPort
+    }
+}
+
 @Component
-class CallerWebConfig(private val consentGate: ConsentGate) : WebMvcConfigurer {
+class CallerWebConfig(
+    private val consentGate: ConsentGate,
+    private val activity: ActivityTracker,
+    private val userHash: UserHashInterceptor,
+    private val rateLimit: RateLimitInterceptor,
+) : WebMvcConfigurer {
     override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
         resolvers += CurrentCallerArgumentResolver()
     }
 
     override fun addInterceptors(registry: InterceptorRegistry) {
-        registry.addInterceptor(consentGate)
+        registry.addInterceptor(consentGate).order(0)
+        registry.addInterceptor(activity).order(1)
+        registry.addInterceptor(userHash).order(2)
+        registry.addInterceptor(rateLimit).order(3)
     }
 }

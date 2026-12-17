@@ -14,7 +14,7 @@ import kotlin.math.sqrt
 @Component
 @ConditionalOnProperty(name = ["studyguide.ask.embeddings"], havingValue = "hash")
 class HashEmbeddingClient : EmbeddingClient {
-    override fun embed(texts: List<String>, model: String, timeout: Duration): EmbeddingBatch {
+    override fun embed(texts: List<String>, model: String, timeout: Duration, safetyIdentifier: String): EmbeddingBatch {
         val vectors = texts.map { HashVectors.of(it) }
         val tokens = texts.sumOf { (it.length + 3) / 4 }.coerceAtLeast(texts.size)
         return EmbeddingBatch(vectors, tokens)
