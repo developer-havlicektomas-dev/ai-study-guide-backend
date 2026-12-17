@@ -199,7 +199,9 @@ class LlmUsageRecorder(
                 )
             )
         }.onFailure { log.warn("Could not record LLM usage for user {} ({})", ticket.userId, it.javaClass.name) }
-        if (costs.priceOf(ticket.model) == null) log.warn("No price for model {}; recorded a zero cost", ticket.model)
+        if (ticket.model != HashEmbeddingClient.MODEL && costs.priceOf(ticket.model) == null) {
+            log.warn("No price for model {}; recorded a zero cost", ticket.model)
+        }
         log.info(
             "LLM call job={} plan={} model={} effort={} inputTokens={} cachedTokens={} outputTokens={} reasoningTokens={} costUsd={} latencyMs={}",
             ticket.operation, ticket.plan, ticket.model, ticket.effort,
@@ -320,14 +322,17 @@ class LlmGateway(
     /**
      * One embeddings call for [EmbedRequest.texts]. The profile is the EMBED row (text-embedding-3-small,
      * no reasoning effort). The kill switch and the spend caps run before the client is called. The ledger
-     * row is operation EMBED, including when the call fails (tokens 0). The texts are not logged.
+     * row is operation EMBED, including when the call fails (tokens 0). A [HashEmbeddingClient] makes no
+     * provider call, so the row is model `hash` with 0 tokens and $0. The texts are not logged.
      */
     fun embed(request: EmbedRequest): EmbedResult {
         require(request.texts.isNotEmpty()) { "texts are required" }
         require(request.texts.all { it.isNotBlank() }) { "embedding text is blank" }
         guard.check(request.userId, request.plan)
         val profile = profiles.resolve(LlmJob.EMBED, request.plan)
-        val ticket = CallTicket(request.userId, request.jobId, LlmJob.EMBED, request.plan, profile.model, null)
+        val local = embeddings is HashEmbeddingClient
+        val model = if (local) HashEmbeddingClient.MODEL else profile.model
+        val ticket = CallTicket(request.userId, request.jobId, LlmJob.EMBED, request.plan, model, null)
         try {
             val batch = embeddings.embed(
                 request.texts,
@@ -335,14 +340,14 @@ class LlmGateway(
                 profile.timeout,
                 safetyIdentifier(request.userId, props.safetyIdentifierSalt),
             )
-            ticket.usage = TokenUsage(inputTokens = batch.inputTokens.coerceAtLeast(0))
+            ticket.usage = if (local) TokenUsage() else TokenUsage(inputTokens = batch.inputTokens.coerceAtLeast(0))
             recorder.recordOnce(ticket)
             if (batch.vectors.size != request.texts.size || batch.vectors.any { it.size != EMBEDDING_DIMENSIONS }) {
                 throw ApiException(ErrorCode.LLM_BAD_RESPONSE, "The AI provider returned an unexpected embedding")
             }
             return EmbedResult(
                 vectors = batch.vectors,
-                model = profile.model,
+                model = model,
                 usage = ticket.usage,
                 costUsd = ticket.costUsd,
                 latencyMs = ticket.elapsed(),

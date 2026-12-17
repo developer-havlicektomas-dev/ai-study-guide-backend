@@ -235,7 +235,7 @@ Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/referen
 | `ASK_TOP_K` | vector search | default `6` |
 | `ASK_MIN_SIMILARITY` | sufficiency gate | default `0.30` cosine. Below this, the answer is general knowledge and has no citations |
 | `ASK_EMBED_BATCH_SIZE` | embeddings calls | default `64` chunks per call |
-| `ASK_EMBEDDINGS` | embeddings client | `openai` (default) or `hash` (tests; no API call) |
+| `ASK_EMBEDDINGS` | embeddings client | `openai` (default) or `hash` (tests; no API call). `hash` is ledgered as model `hash` with 0 tokens and $0 |
 | `EVAL_SAMPLES_DIR` | `evalStudy` | directory of case folders. Required for that task. Never commit it |
 | `EVAL_MODELS` | `evalStudy` | default `gpt-6-luna,gpt-6.1-terra` |
 | `EVAL_JUDGE_MODEL` | `evalStudy` | default `gpt-6.1-terra`. Same judge for every answer model |
@@ -262,7 +262,7 @@ Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/referen
 | `RETENTION_FAILED_HOURS` | failed uploads | default `24`. Pages, chunks and temp files of a FAILED or CANCELLED extract |
 | `RETENTION_CRON` | retention schedule | default `0 15 3 * * *` (03:15). One run at a time via an advisory lock |
 | `RETENTION_ENABLED` | retention scheduler | default `true`. Tests set it false and call the job directly |
-| `LOG_FORMAT` | console logs | `json` or `ecs` → ECS JSON. `logstash` → logstash. Unset stays plain text |
+| `LOG_FORMAT` | console logs | `json` or `ecs` → ECS JSON. `logstash` → logstash. Unset stays plain text. Applied before logging starts (`META-INF/spring.factories`) |
 | `RATE_LIMIT_ENABLED` | in-process limiter | default `true`. One app instance. A second process does not share the counters |
 | `RATE_LIMIT_UPLOADS_PER_MINUTE` | `POST /documents` and `/documents/text` | default `30` per user. IP default `120` (`RATE_LIMIT_UPLOADS_PER_IP_PER_MINUTE`) |
 | `RATE_LIMIT_ASK_PER_MINUTE` | `POST /ask` | default `30` per user. IP default `120` (`RATE_LIMIT_ASK_PER_IP_PER_MINUTE`) |

@@ -16,8 +16,12 @@ import kotlin.math.sqrt
 class HashEmbeddingClient : EmbeddingClient {
     override fun embed(texts: List<String>, model: String, timeout: Duration, safetyIdentifier: String): EmbeddingBatch {
         val vectors = texts.map { HashVectors.of(it) }
-        val tokens = texts.sumOf { (it.length + 3) / 4 }.coerceAtLeast(texts.size)
-        return EmbeddingBatch(vectors, tokens)
+        return EmbeddingBatch(vectors, 0)
+    }
+
+    companion object {
+        /** Ledger and metric tag. This client never calls OpenAI, so the price is zero. */
+        const val MODEL = "hash"
     }
 }
 

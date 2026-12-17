@@ -212,8 +212,9 @@ class PrivacyRepository(
     }
 
     /**
-     * FAILED documents, and documents whose extract job FAILED or was CANCELLED, older than [cutoff].
-     * READY documents are left alone. The row stays; pages, chunks and the caller’s temp file do not.
+     * FAILED documents, and documents whose extract job FAILED or was CANCELLED, older than [cutoff],
+     * that still have something to remove. READY documents are left alone. A row already purged
+     * (no pages, no chunks, `page_count` null, original already marked deleted) is not selected again.
      */
     fun failedDocumentIds(cutoff: Instant): List<UUID> = jdbc.sql(
         """
@@ -231,6 +232,12 @@ class PrivacyRepository(
                 AND j.status IN ('FAILED', 'CANCELLED')
                 AND j.payload->>'documentId' = d.id::text
             )
+          )
+          AND (
+            d.page_count IS NOT NULL
+            OR d.original_deleted_at IS NULL
+            OR EXISTS (SELECT 1 FROM document_page p WHERE p.document_id = d.id)
+            OR EXISTS (SELECT 1 FROM document_chunk c WHERE c.document_id = d.id)
           )
         ORDER BY d.created_at
         """.trimIndent()

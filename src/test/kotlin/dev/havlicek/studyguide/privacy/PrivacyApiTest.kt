@@ -305,6 +305,10 @@ class PrivacyApiTest(
         assertTrue(storage.exists(young))
         assertEquals(0, count("SELECT count(*)::int FROM document_page WHERE document_id = :id", cancelledDoc))
         assertFalse(storage.exists(stale))
+
+        val again = retention.run()
+        assertFalse(again.skipped)
+        assertEquals(0, again.failedDocuments)
     }
 
     private fun user(uid: String, email: String?): Pair<String, UUID> {

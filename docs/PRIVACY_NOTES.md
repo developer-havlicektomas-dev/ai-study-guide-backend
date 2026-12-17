@@ -68,7 +68,7 @@ Idempotency of deletion: an API key is deleted with the user, so a second call w
 
 ## Ops that touch personal data
 
-- Logs: plain text in development. `LOG_FORMAT=json` selects ECS JSON. Each line can carry `requestId` and `userIdHash`. It must not carry note text, email or the raw id.
+- Logs: plain text in development. `LOG_FORMAT=json` selects ECS JSON. Boot 4 applies that switch from `META-INF/spring.factories` before logging starts. Each line can carry `requestId` and `userIdHash`. It must not carry note text, email or the raw id. `ASK_EMBEDDINGS=hash` writes an `llm_usage` row with model `hash`, 0 tokens and $0; it does not bill `text-embedding-3-small`.
 - Metrics: token counts, USD cost, job latency and outcome, quota rejections. Tags are job, model, plan and outcome. With no `MANAGEMENT_SERVER_PORT`, only `/actuator/health` is on the API port. Setting that port moves health, info and prometheus onto it. Do not publish the management port.
 - Rate limits (uploads, ask, explain, export, billing sync) are in-process. One instance. A 429 carries `Retry-After` and a ProblemDetail in English or Czech.
 - The API contract the client generates from is `docs/openapi.json`. Swagger UI stays off unless `OPENAPI_UI_ENABLED=true`.

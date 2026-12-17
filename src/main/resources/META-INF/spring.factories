@@ -1,1 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
 dev.havlicek.studyguide.privacy.LogFormatEnvironmentPostProcessor

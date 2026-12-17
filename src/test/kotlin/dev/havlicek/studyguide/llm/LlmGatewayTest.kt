@@ -246,6 +246,24 @@ class LlmGatewayTest {
     }
 
     @Test
+    fun `a hash embedding is booked as model hash with zero tokens and zero cost`() {
+        val gateway = gateway(
+            ScriptedChatModel { error("chat model must not be called") },
+            embeddings = HashEmbeddingClient(),
+        )
+        val result = gateway.embed(EmbedRequest(user, Plan.FREE, listOf("photosynthesis")))
+        assertEquals(HashEmbeddingClient.MODEL, result.model)
+        assertEquals(0, result.usage.inputTokens)
+        assertEquals(0, result.usage.outputTokens)
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.costUsd))
+        val row = store.rows.single()
+        assertEquals(LlmJob.EMBED, row.operation)
+        assertEquals("hash", row.model)
+        assertEquals(0, row.inputTokens)
+        assertEquals(0, BigDecimal.ZERO.compareTo(row.costUsd))
+    }
+
+    @Test
     fun `the kill switch refuses an embedding before the client is called`() {
         val called = java.util.concurrent.atomic.AtomicBoolean(false)
         val client = EmbeddingClient { _, _, _, _ ->
