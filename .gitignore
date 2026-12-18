@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!deploy/.env.prod.example
 *.key
 *.pem
 *.p12
@@ -11,6 +12,9 @@ application-local.yml
 service-account*.json
 google-services.json
 GoogleService-Info.plist
+
+# Operator eval samples. Reports under build/ are already ignored. Numbers copied into docs/evals/ are the only eval output that belongs in git.
+eval-samples/
 
 # --- build / IDE ---
 .gradle/
