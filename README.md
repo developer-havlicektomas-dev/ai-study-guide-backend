@@ -58,6 +58,10 @@ does not call a model.
 stored data. A daily job drops inactive notes and failed uploads. Logs stay free of note text. Responses
 calls send `store: false` and an HMAC safety id. See the privacy checklist below and `docs/PRIVACY_NOTES.md`.
 
+**Phase 15**: deploy on Hetzner Cloud. A layered JDK 21 image, Caddy, liveness and readiness probes,
+a manual GitHub Actions deploy to GHCR, and nightly encrypted backups to Cloudflare R2 (EU).
+See [Deploy (Hetzner Cloud)](#deploy-hetzner-cloud).
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -97,9 +101,21 @@ set -a; . ./.env; set +a
 SPRING_DOCKER_COMPOSE_ENABLED=false ./gradlew bootRun
 
 curl -s localhost:8080/actuator/health                          # {"status":"UP"}
+curl -s localhost:8080/actuator/health/liveness                 # {"status":"UP"}
+curl -s localhost:8080/actuator/health/readiness                # {"status":"UP"}
 curl -s localhost:8080/api/v1/me                                # 401 application/problem+json
 curl -s -H "X-API-Key: $DEV_API_KEY" localhost:8080/api/v1/me   # 200, the dev user
 ```
+
+## Deploy (Hetzner Cloud)
+
+Production is Docker Compose on one Hetzner Cloud VM. The steps for the server, DNS, firewall,
+GitHub Actions secrets, first deploy, rollback, backups, restore, and the LLM kill switch are in
+[docs/RUNBOOK.md](docs/RUNBOOK.md).
+
+- [compose.prod.yaml](compose.prod.yaml) runs Postgres, the app, and Caddy.
+- [deploy/smoke.sh](deploy/smoke.sh) checks health, a 401, a pasted note, optional study generation and ask, export, and delete.
+- [deploy/.env.prod.example](deploy/.env.prod.example) lists the production variables with dummy values. Copy it to a git-ignored `.env` on the server.
 
 ## Tests
 
@@ -269,8 +285,16 @@ Further reading: [Spring AI evaluators](https://docs.spring.io/spring-ai/referen
 | `RATE_LIMIT_EXPLAIN_PER_MINUTE` | explain stream | default `20` per user. IP default `80` |
 | `RATE_LIMIT_EXPORT_PER_MINUTE` | `GET /me/export` | default `2` per user. IP default `10` |
 | `RATE_LIMIT_BILLING_SYNC_PER_MINUTE` | `POST /billing/sync` | falls back to `REVENUECAT_SYNC_PER_MINUTE` (default `6`). IP default `60` |
-| `MANAGEMENT_SERVER_PORT` | actuator | unset → only `/actuator/health` on the API port. Set a different private port to move health, info and prometheus there. Do not publish that port |
-| `MANAGEMENT_ENDPOINTS` | actuator exposure | default `health`. Use `health,info,prometheus` only with `MANAGEMENT_SERVER_PORT` |
+| `MANAGEMENT_SERVER_PORT` | actuator | unset → health, liveness and readiness on the API port. Set a different private port to move health, info and prometheus there. Production compose uses `8081` and publishes it on `127.0.0.1` only |
+| `MANAGEMENT_ENDPOINTS` | actuator exposure | default `health`. Use `health,info,prometheus` only with `MANAGEMENT_SERVER_PORT`. Liveness and readiness are part of health |
+| `API_DOMAIN` | Caddy | public hostname. Production only. See `deploy/.env.prod.example` |
+| `GHCR_IMAGE`, `IMAGE_TAG` | compose | image deployed by the manual GitHub Actions workflow |
+| `BACKUP_PASSPHRASE` | `deploy/backup.sh` | **secret**. AES-256-CBC passphrase. Keep old values until those objects leave R2 |
+| `BACKUP_RETENTION_DAYS` | backup prune | default `30` |
+| `BACKUP_PG_MODE` | backup and restore | `docker` (default) or `local` |
+| `BACKUP_TARGET_DIR` | local backup test | when set, the encrypted file is written here and R2 is skipped |
+| `R2_ACCOUNT_ID`, `R2_BUCKET` | Cloudflare R2 | EU endpoint `https://<account>.eu.r2.cloudflarestorage.com` |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 upload | **secrets**. S3-compatible credentials |
 | `OPENAPI_DOCS_ENABLED` | `/v3/api-docs` | default `false`. `./gradlew generateOpenApi` writes `docs/openapi.json` |
 | `OPENAPI_UI_ENABLED` | Swagger UI | default `false`. Leave it off in production |
 
@@ -735,7 +759,8 @@ Not legal advice. Tomas owns the policy text. The notes for that text are in `do
 - [ ] Confirm `RETENTION_INACTIVE_MONTHS` (the code default is 12, and that number is not a legal decision).
 - [ ] Sign DPAs with OpenAI, Google (Firebase Auth), RevenueCat, Hetzner Cloud (Germany) and Cloudflare (R2, EU) before launch.
 - [ ] Keep `store: false` on every Responses call and set `SAFETY_ID_SALT` in the host environment.
-- [ ] Leave `OPENAPI_UI_ENABLED` off in production. Leave `MANAGEMENT_SERVER_PORT` unset for a public health check only, or set it to a private port (that moves health, info and prometheus off the API port).
+- [ ] Leave `OPENAPI_UI_ENABLED` off in production. Set `MANAGEMENT_SERVER_PORT` to a private port (compose publishes `8081` on `127.0.0.1` only) so info and prometheus stay off the public port. Health, liveness and readiness move with it.
+- [ ] Turn on the nightly timer (`deploy/systemd/studyguide-backup.timer`) and restore one backup with `deploy/restore.sh` before launch.
 - [ ] Run one app instance, or replace the in-process rate limiter before adding a second.
 - [ ] Delete the Firebase account in the client. `DELETE /api/v1/me` deletes this server's data only.
 - [ ] Age gate stays 15+ (Czech Act 110/2019 §7). The server stores the confirmation, not a birth date.
@@ -748,7 +773,9 @@ Firebase callers need current consent before upload, explain, study-set creation
 
 | Method & path | Auth | |
 |---|---|---|
-| `GET /actuator/health` | public | `{"status":"UP"}` |
+| `GET /actuator/health` | public | `{"status":"UP"}`. On the management port when `MANAGEMENT_SERVER_PORT` is set |
+| `GET /actuator/health/liveness` | public | process should keep running. Same port as health |
+| `GET /actuator/health/readiness` | public | process should receive traffic, including the database. Same port as health |
 | `GET /api/v1/plans` | public | FREE and PRO limits, models and feature flags. No API key |
 | `POST /webhooks/revenuecat` | RevenueCat `Authorization` | not Firebase. Optional HMAC. 200 before REST. Duplicate event id is a no-op |
 | `POST /api/v1/billing/sync` | API key or Firebase | consent required. Re-reads REST and updates a REVENUECAT row. 429 after 6/minute. Does not overwrite MANUAL |

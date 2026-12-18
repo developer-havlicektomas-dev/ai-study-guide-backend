@@ -1,0 +1,13 @@
+[Unit]
+Description=Encrypted Postgres backup of AI Study Guide to Cloudflare R2
+Wants=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ai-study-guide
+EnvironmentFile=/opt/ai-study-guide/.env
+ExecStart=/opt/ai-study-guide/deploy/backup.sh
+Nice=10
+# Change both paths if DEPLOY_PATH is not /opt/ai-study-guide.
+# The server .env is KEY=value (no export). It holds BACKUP_PASSPHRASE and the R2 settings.

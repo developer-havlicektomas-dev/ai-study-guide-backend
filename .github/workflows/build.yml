@@ -63,3 +63,12 @@ jobs:
         with:
           name: test-reports
           path: build/reports/tests/
+
+  # Proves the Dockerfile builds. Does not push. The image is published only by deploy.yml.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t ai-study-guide-backend:ci .

@@ -258,6 +258,22 @@ management:
   endpoint:
     health:
       show-details: never
+      # Liveness and readiness are groups of the health endpoint, so they stay on the same port as
+      # /actuator/health. With MANAGEMENT_SERVER_PORT set, that port is the private management port.
+      probes:
+        enabled: true
+      group:
+        readiness:
+          # The probe group is otherwise only the lifecycle state. Include the database so a
+          # container is not marked ready while Postgres is down.
+          include:
+            - readinessState
+            - db
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
   info:
     env:
       enabled: true

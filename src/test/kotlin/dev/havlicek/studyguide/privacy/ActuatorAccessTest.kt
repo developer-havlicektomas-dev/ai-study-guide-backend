@@ -30,7 +30,12 @@ class ActuatorAccessTest(
     fun `health is public and prometheus is not on the api port`() {
         val token = ApiKeyHasher.generate()
         keys.register(users.upsertByFirebaseUid("phase14-act-public-" + UUID.randomUUID(), null), token, "test")
-        mvc.get("/actuator/health").andExpect { status { isOk() } }
+        listOf("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness").forEach { path ->
+            mvc.get(path).andExpect {
+                status { isOk() }
+                jsonPath("$.status") { value("UP") }
+            }
+        }
         mvc.get("/actuator/prometheus").andExpect { status { isUnauthorized() } }
         mvc.get("/actuator/prometheus") { header(API_KEY_HEADER, token) }.andExpect { status { isForbidden() } }
         mvc.get("/actuator/info") { header(API_KEY_HEADER, token) }.andExpect { status { isForbidden() } }

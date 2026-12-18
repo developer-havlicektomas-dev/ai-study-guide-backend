@@ -165,6 +165,7 @@ class SecurityConfig {
             authorizeHttpRequests {
                 authorize(DispatcherTypeRequestMatcher(DispatcherType.ASYNC), permitAll)
                 authorize(DispatcherTypeRequestMatcher(DispatcherType.ERROR), permitAll)
+                // /actuator/health, /actuator/health/liveness, /actuator/health/readiness. No credentials.
                 authorize("/actuator/health", permitAll)
                 authorize("/actuator/health/**", permitAll)
                 // info and prometheus are reachable only on a different MANAGEMENT_SERVER_PORT.
