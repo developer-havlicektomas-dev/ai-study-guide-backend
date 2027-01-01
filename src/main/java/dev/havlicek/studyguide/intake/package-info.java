@@ -1,5 +1,5 @@
 /**
- * Phase 4: ephemeral upload intake (temp dir, MIME sniffing, originals deleted after extraction).
- * <p>Placeholder package (Phase 1 skeleton, see PLAN.md section 3).
+ * Phase 4: ephemeral upload intake. Originals live in a private temp directory until extraction
+ * finishes; only text, sha256, size and mime are kept.
  */
 package dev.havlicek.studyguide.intake;

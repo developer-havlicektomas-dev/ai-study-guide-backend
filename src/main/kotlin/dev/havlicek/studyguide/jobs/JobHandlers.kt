@@ -69,7 +69,6 @@ class DevDummyJobHandler(private val json: JsonMapper) : JobHandler {
 @Component
 class UnimplementedJobHandlers : JobHandler {
     override val types = setOf(
-        JobType.EXTRACT_DOCUMENT,
         JobType.EMBED_DOCUMENT,
         JobType.GENERATE_STUDY_SET,
         JobType.GRADE_ATTEMPT,

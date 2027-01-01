@@ -7,7 +7,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.math.min
 
-/** What the worker will run. [DEV_DUMMY] is the only type with a handler in this phase. */
+/** What the worker will run. EXTRACT_DOCUMENT is Phase 4; DEV_DUMMY stays for the queue tests. */
 enum class JobType {
     EXTRACT_DOCUMENT,
     EMBED_DOCUMENT,
