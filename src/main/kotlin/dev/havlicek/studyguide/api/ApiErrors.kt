@@ -36,16 +36,20 @@ enum class ErrorCode(val status: HttpStatus, val title: String) {
     INVALID_REQUEST(HttpStatus.BAD_REQUEST, "Invalid request"),
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Missing or invalid credentials"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "Forbidden"),
+    EMAIL_NOT_VERIFIED(HttpStatus.FORBIDDEN, "Email not verified"),
+    CONSENT_REQUIRED(HttpStatus.FORBIDDEN, "Consent required"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Not found"),
     CONFLICT(HttpStatus.CONFLICT, "Conflict"),
     DOCUMENT_NOT_READY(HttpStatus.CONFLICT, "Document is not ready"),
     KIND_NOT_AVAILABLE(HttpStatus.UNPROCESSABLE_CONTENT, "Study kind is not available yet"),
     NOTE_TOO_LONG(HttpStatus.UNPROCESSABLE_CONTENT, "Note is too long"),
     UNPROCESSABLE(HttpStatus.UNPROCESSABLE_CONTENT, "The request cannot be processed"),
+    PLAN_FEATURE_LOCKED(HttpStatus.PAYMENT_REQUIRED, "This feature is not included in the current plan"),
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "Request body too large"),
     UNSUPPORTED_MEDIA(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     TOO_MANY_PAGES(HttpStatus.UNPROCESSABLE_CONTENT, "Too many pages"),
     TOO_MANY_FILES(HttpStatus.UNPROCESSABLE_CONTENT, "Too many files"),
+    QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "Daily quota used up"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Too many requests"),
     LLM_DISABLED(HttpStatus.SERVICE_UNAVAILABLE, "LLM features are switched off"),
     GLOBAL_DAILY_CAP_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Daily LLM spend cap reached"),
@@ -189,6 +193,7 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     private fun codeFor(status: HttpStatusCode) = when (status.value()) {
         400 -> ErrorCode.INVALID_REQUEST
         401 -> ErrorCode.UNAUTHENTICATED
+        402 -> ErrorCode.PLAN_FEATURE_LOCKED
         403 -> ErrorCode.FORBIDDEN
         404 -> ErrorCode.NOT_FOUND
         409 -> ErrorCode.CONFLICT

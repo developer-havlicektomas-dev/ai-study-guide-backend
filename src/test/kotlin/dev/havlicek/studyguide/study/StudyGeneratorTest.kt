@@ -216,6 +216,7 @@ class StudyGeneratorTest {
             LlmUsageRecorder(store, CostCalculator(props), props),
             props,
             OcrTransport { error("ocr is not used") },
+            dev.havlicek.studyguide.llm.EmbeddingClient { _, _, _ -> error("embed is not used") },
             json,
         )
         return StudyGenerator(gateway, StudyProperties()) to store
