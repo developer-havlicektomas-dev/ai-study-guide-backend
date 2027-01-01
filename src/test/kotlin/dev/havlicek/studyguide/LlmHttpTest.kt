@@ -32,6 +32,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.Instant
@@ -153,7 +154,7 @@ class LlmHttpTest(
         val body = mvc.get("/api/v1/usage") { header(API_KEY_HEADER, key) }.andExpect {
             status { isOk() }
             jsonPath("$.plan") { value("FREE") }
-            jsonPath("$.monthlyCapUsd") { value(0.30) }
+            jsonPath("$.monthlyCapUsd") { value(0.50) }
             jsonPath("$.month.calls") { isNumber() }
             jsonPath("$.month.inputTokens") { isNumber() }
             jsonPath("$.month.cachedTokens") { isNumber() }
@@ -178,7 +179,7 @@ class LlmHttpTest(
         assertEquals(4L, json.path("today").path("outputTokens").asLong())
         assertEquals(2L, json.path("today").path("reasoningTokens").asLong())
         assertEquals(0, BigDecimal("0.100000").compareTo(json.path("today").path("costUsd").decimalValue()))
-        assertEquals(0, BigDecimal("0.30").compareTo(json.path("monthlyCapUsd").decimalValue()))
+        assertEquals(0, BigDecimal("0.50").compareTo(json.path("monthlyCapUsd").decimalValue()))
     }
 
     @Test
@@ -191,8 +192,17 @@ class LlmHttpTest(
     }
 
     @Test
+    fun `dev entitlements are not registered unless the flag is on`() {
+        mvc.put("/api/v1/dev/entitlements/$userId") {
+            header(API_KEY_HEADER, key)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"plan":"PRO"}"""
+        }.andExpect { status { isNotFound() } }
+    }
+
+    @Test
     fun `the monthly cap is a 429 and does not call the model`() {
-        insert(userId, Instant.now(), 0, 0, 0, 0, "0.300000")
+        insert(userId, Instant.now(), 0, 0, 0, 0, "0.500000")
         mvc.post("/api/v1/dev/llm/ping") {
             header(API_KEY_HEADER, key)
             contentType = MediaType.APPLICATION_JSON

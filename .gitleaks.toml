@@ -32,7 +32,9 @@ paths = [
   '''(^|/)\.idea/''',
   '''(^|/)\.git/''',
   '''(^|/)\.env$''',
-  '''(^|/)\.env\.(?:local|dev|test|prod)[^/]*$''',
+  # Git-ignored env files only. Example files such as deploy/.env.prod.example stay scanned.
+  '''(^|/)\.env\.(?:local|dev|test|prod)$''',
+  '''(^|/)\.env\.(?:local|dev|test|prod)\.(?:local|secret|bak|backup|old|tmp|orig|swp)$''',
 ]
 regexes = [
   '''sk-dummy''',

@@ -1,0 +1,165 @@
+# Manual production deploy. Builds the image, pushes it to GHCR, then SSHes to the Hetzner VM.
+# Flyway runs when the new app container starts. Nothing here pushes to the main branch.
+
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag (default: this commit's SHA)"
+        required: false
+        type: string
+        default: ""
+      skip_tests:
+        description: "Skip the Gradle test suite before building the image"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: hetzner-prod
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          # throwaway CI container, not a secret
+          POSTGRES_DB: ai_study_guide_test
+          POSTGRES_USER: ai_study_guide
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ai_study_guide -d ai_study_guide_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DB_URL: jdbc:postgresql://localhost:5432/ai_study_guide_test
+      DB_USERNAME: ai_study_guide
+      DB_PASSWORD: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        run: |
+          set +e
+          mkdir -p build
+          log=build/ci-gradle.log
+          for attempt in 1 2 3; do
+            ./gradlew build -PskipLive --no-daemon 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -q "status code 429" "$log"; then
+              echo "Maven Central returned 429; retrying Gradle (attempt $((attempt + 1)) of 3)"
+              sleep $((attempt * 30))
+              continue
+            fi
+            exit "$status"
+          done
+
+  image:
+    needs: verify
+    if: ${{ always() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name and tag
+        id: meta
+        run: |
+          image="ghcr.io/$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          tag="${{ inputs.image_tag }}"
+          if [ -z "$tag" ]; then
+            tag="${{ github.sha }}"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Pushing $image:$tag and $image:latest"
+      - name: Log in to GHCR
+        run: printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        run: |
+          set -euo pipefail
+          docker build -t "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}" -t "${{ steps.meta.outputs.image }}:latest" .
+          docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+          docker push "${{ steps.meta.outputs.image }}:latest"
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_IMAGE: ${{ needs.image.outputs.image }}
+          IMAGE_TAG: ${{ needs.image.outputs.tag }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_PATH" ]; then
+            echo "Missing DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, or DEPLOY_PATH." >&2
+            exit 1
+          fi
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          remote_env=$(printf 'DEPLOY_PATH=%q GHCR_TOKEN=%q GHCR_USER=%q GHCR_IMAGE=%q IMAGE_TAG=%q GIT_SHA=%q' \
+            "$DEPLOY_PATH" "$GHCR_TOKEN" "$GHCR_USER" "$GHCR_IMAGE" "$IMAGE_TAG" "$GIT_SHA")
+          ssh -i "$HOME/.ssh/deploy_key" -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$remote_env bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+          if [ -d .git ]; then
+            git fetch --prune origin
+            git cat-file -e "$GIT_SHA^{commit}" 2>/dev/null || git fetch origin "$GIT_SHA"
+            git checkout --force --detach "$GIT_SHA"
+          fi
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
+          IMAGE_TAG="$IMAGE_TAG" GHCR_IMAGE="$GHCR_IMAGE" docker compose -f compose.prod.yaml pull app
+          docker logout ghcr.io >/dev/null
+          # Flyway migrates on application startup. The image tag is the shell value, not .env.
+          IMAGE_TAG="$IMAGE_TAG" GHCR_IMAGE="$GHCR_IMAGE" docker compose -f compose.prod.yaml up -d
+          ok=0
+          for _ in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:8081/actuator/health/readiness" \
+              | python3 -c 'import json,sys; raise SystemExit(0 if json.load(sys.stdin).get("status")=="UP" else 1)'; then
+              ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "readiness did not return 200 UP" >&2
+            docker compose -f compose.prod.yaml ps || true
+            docker compose -f compose.prod.yaml logs --tail=60 app || true
+            exit 1
+          fi
+          echo "readiness is UP ($IMAGE_TAG)"
+          REMOTE

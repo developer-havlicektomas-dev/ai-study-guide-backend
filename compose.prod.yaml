@@ -1,0 +1,85 @@
+# Production stack for one Hetzner Cloud VM. Secrets live in the git-ignored .env next to this file.
+# Postgres has no host port. The app's public port is reached only through Caddy.
+# The network is a normal bridge named "internal" (not Compose internal: true): the app and Caddy
+# need outbound access for OpenAI, Firebase JWKS, RevenueCat, and Let's Encrypt.
+
+name: studyguide
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ai_study_guide
+      POSTGRES_USER: ai_study_guide
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai_study_guide -d ai_study_guide"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: ${GHCR_IMAGE:-ghcr.io/developer-havlicektomas-dev/ai-study-guide-backend}:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # 1536 MB container limit. JAVA_TOOL_OPTIONS MaxRAMPercentage=75 leaves about 1.1 GB of heap.
+    mem_limit: 1536m
+    # JOBS_SHUTDOWN_WAIT is 20s. The default stop grace of 10s would kill the JVM first.
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/ai_study_guide
+      DB_USERNAME: ai_study_guide
+      SPRING_DOCKER_COMPOSE_ENABLED: "false"
+      LLM_ENVIRONMENT: ${LLM_ENVIRONMENT:-PROD}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      MANAGEMENT_SERVER_PORT: "8081"
+      MANAGEMENT_ENDPOINTS: health,info,prometheus
+      UPLOAD_TEMP_DIR: /tmp/studyguide-uploads
+    ports:
+      # Management (health, info, prometheus) on the host loopback only. UFW does not allow 8081.
+      - "127.0.0.1:8081:8081"
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+    depends_on:
+      app:
+        condition: service_healthy
+
+networks:
+  internal:
+    name: studyguide_internal
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

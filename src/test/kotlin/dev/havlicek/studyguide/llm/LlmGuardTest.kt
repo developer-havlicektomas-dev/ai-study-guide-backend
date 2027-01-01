@@ -75,11 +75,11 @@ class LlmGuardTest {
 
     @Test
     fun `monthly caps differ by plan and the global cap is a 429`() {
-        val store = ProbingStore(user = BigDecimal("0.30"))
+        val store = ProbingStore(user = BigDecimal("0.50"))
         val guard = guard(store, LlmProperties())
         assertEquals(ErrorCode.MONTHLY_CAP_REACHED, assertFailsWith<ApiException> { guard.check(user, Plan.FREE) }.code)
         guard.check(user, Plan.PRO)
-        store.user = BigDecimal("5")
+        store.user = BigDecimal("15")
         assertEquals(ErrorCode.MONTHLY_CAP_REACHED, assertFailsWith<ApiException> { guard.check(user, Plan.PRO) }.code)
 
         store.user = BigDecimal.ZERO
