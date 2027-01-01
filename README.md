@@ -4,9 +4,12 @@ Kotlin / Spring Boot 4.1.2 / JDK 21 / Spring AI 2.1.0 (OpenAI **Responses API**,
 Postgres 17 + pgvector / Flyway. Modular monolith under `dev.havlicek.studyguide` (`api`, `auth`, `intake`,
 `ingestion`, `study`, `grading`, `retrieval`, `jobs`, `llm`, `billing`, `usage`, `privacy`).
 
-**Phase 1** (this commit): skeleton, RFC 9457 ProblemDetail errors, hashed API keys, `GET /actuator/health`,
+**Phase 1**: skeleton, RFC 9457 ProblemDetail errors, hashed API keys, `GET /actuator/health`,
 `GET /api/v1/me`, secret hygiene (gitleaks + config test), CI, and a live LLM smoke test on `gpt-6.1-terra` and
 `gpt-6-luna`.
+
+**Phase 2**: one LLM gateway. Every chat, structured and streaming call picks a model from the job × plan table,
+checks the kill switch and the spend caps, and writes one `llm_usage` row (including failures, as zeros).
 
 ## ⚠️ Never commit secrets
 
@@ -56,7 +59,11 @@ curl -s -H "X-API-Key: $DEV_API_KEY" localhost:8080/api/v1/me   # 200, the dev u
 ```bash
 ./gradlew build      # unit + integration tests against Postgres DB ai_study_guide_test, secretScan; no OpenAI calls
 ./gradlew liveTest   # @Tag("live") tests against OpenAI; runs only if OPENAI_API_KEY is set (costs < $0.01)
+./gradlew devSpend   # prints DEV+EVAL spend vs the $10 budget (refuse at $8); needs DB_URL, DB_USERNAME, DB_PASSWORD
 ```
+
+`live` and `eval` tests abort before calling OpenAI when the dev/eval budget guard says stop (DEV+EVAL spend has
+reached `LLM_DEV_REFUSE_AT_USD`).
 
 Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (default
 `jdbc:postgresql://localhost:5432/ai_study_guide_test`), `DB_USERNAME`, `DB_PASSWORD`. CI uses a
@@ -72,15 +79,85 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `TEST_DB_URL` | tests | default `jdbc:postgresql://localhost:5432/ai_study_guide_test` |
 | `OPENAI_API_KEY` | LLM calls, `liveTest` | **secret**, no default |
 | `DEV_API_KEY` | optional dev/CI user | **secret**, ≥ 32 chars; only its SHA-256 is stored |
+| `LLM_ENABLED` | kill switch | default `true`; `false` → 503 `LLM_DISABLED` |
+| `LLM_ENVIRONMENT` | ledger `environment` | `DEV` (default), `EVAL` or `PROD`. DEV and EVAL share the dev budget |
+| `LLM_SAFETY_IDENTIFIER_SALT` | Responses `safety_identifier` | optional; SHA-256 of `salt + userId` |
+| `LLM_GLOBAL_DAILY_USD` | all users, UTC day | default `5` |
+| `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.30` |
+| `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `5` |
+| `LLM_DEV_BUDGET_USD` | `devSpend` ceiling | default `10` |
+| `LLM_DEV_REFUSE_AT_USD` | dev/eval guard | default `8` (refuse when DEV+EVAL spend reaches this) |
+| `LLM_LONG_CONTEXT_PRICE_FACTOR` | prompts over 272,000 input tokens | default `1.0` — verify on the OpenAI pricing page |
+| `DEV_LLM_PING_ENABLED` | `POST /api/v1/dev/llm/ping` | default `false` |
+| `DEV_PLAN_OVERRIDE_ENABLED` | `X-Plan: PRO` | default `false`; everyone is FREE until Phase 11 |
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
 | `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
 
-## API (Phase 1)
+## LLM gateway (Phase 2)
+
+`LlmGateway` is the only entry point for chat, structured and streaming calls. Before each call it checks, in order:
+kill switch (`LLM_ENABLED=false` → 503 `LLM_DISABLED`) → global UTC-day cap (429 `GLOBAL_DAILY_CAP_REACHED`) →
+the caller's UTC-month cap (429 `MONTHLY_CAP_REACHED`) → dev/eval budget on DEV and EVAL processes
+(503 `DEV_BUDGET_REACHED` when all-time DEV+EVAL spend reaches the refuse-at amount). A provider timeout is
+504 `LLM_TIMEOUT`; upstream 5xx, rate limits and connection failures are 503 (`LLM_UNAVAILABLE` or
+`LLM_RATE_LIMITED`). Prompts and note text are never logged or copied into errors.
+
+Spring AI's Responses model always sends `store: false` (the option is not configurable). Every Responses call also
+sends `safetyIdentifier` = SHA-256 hex of `LLM_SAFETY_IDENTIFIER_SALT + userId`.
+
+### Profiles (`studyguide.llm.profiles.<JOB>.<PLAN>`)
+
+| Job | Effort | Max output tokens | Timeout | FREE model | PRO model |
+|---|---|---|---|---|---|
+| OCR | none | 4096 | 120s | gpt-6-luna | gpt-6.1-terra |
+| GENERATE | low | 8192 | 180s | gpt-6-luna | gpt-6.1-terra |
+| GRADE | none | 2048 | 60s | gpt-6-luna | gpt-6.1-terra |
+| ASK | low | 2048 | 90s | gpt-6-luna | gpt-6.1-terra |
+| EMBED | — | — | 30s | text-embedding-3-small | text-embedding-3-small |
+
+Override any single field in config. Embeddings are priced and routed here; the embedding model stays off until Phase 9.
+
+### Prices (USD per 1M tokens)
+
+| Model | Input | Cached input | Output |
+|---|---|---|---|
+| gpt-6.1-terra | 1.00 | 0.05 | 5.00 |
+| gpt-6-luna | 0.10 | 0.01 | 0.50 |
+| text-embedding-3-small | 0.02 | 0 | 0 |
+
+`cost = ((input − cached) × input + cached × cached + output × output) / 1_000_000`. Reasoning tokens are already
+part of output and are stored beside it, not added again. Prompts **above 272,000 input tokens** are multiplied by
+`studyguide.llm.long-context-price-factor` (default `1.0`; verify on the OpenAI pricing page). The threshold is
+`studyguide.llm.long-context-input-limit` (default 272000). Stored as
+`numeric(12,6)`.
+
+### Caps
+
+| Key | Default | Refusal |
+|---|---|---|
+| `studyguide.llm.enabled` | true | 503 `LLM_DISABLED` |
+| `studyguide.llm.caps.global-daily-usd` | 5 | 429 `GLOBAL_DAILY_CAP_REACHED` |
+| `studyguide.llm.caps.free-monthly-usd` | 0.30 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.llm.caps.pro-monthly-usd` | 5 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.llm.caps.dev-budget-usd` | 10 | reported by `devSpend` |
+| `studyguide.llm.caps.dev-refuse-at-usd` | 8 | 503 `DEV_BUDGET_REACHED` |
+
+```bash
+# with DEV_LLM_PING_ENABLED=true
+curl -s -X POST -H "X-API-Key: $DEV_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"job":"GRADE"}' localhost:8080/api/v1/dev/llm/ping
+curl -s -H "X-API-Key: $DEV_API_KEY" localhost:8080/api/v1/usage
+./gradlew devSpend
+```
+
+## API (Phase 1 and 2)
 
 | Method & path | Auth | |
 |---|---|---|
 | `GET /actuator/health` | public | `{"status":"UP"}` |
 | `GET /api/v1/me` | `X-API-Key` | profile of the key's user |
+| `GET /api/v1/usage` | `X-API-Key` | UTC month-to-date and today: calls, tokens, cost, plus plan and monthly cap |
+| `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 
