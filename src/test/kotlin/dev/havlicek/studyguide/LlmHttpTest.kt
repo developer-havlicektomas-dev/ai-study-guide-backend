@@ -14,6 +14,7 @@ import dev.havlicek.studyguide.llm.Plan
 import dev.havlicek.studyguide.llm.response
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationRegistry
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.ai.chat.observation.ChatModelObservationContext
@@ -66,6 +67,14 @@ class LlmHttpTest(
         model.next = { response(1000, 200, 50, 40, "pong") }
         model.prompts.clear()
         jdbc.sql("DELETE FROM llm_usage WHERE model = 'cap-probe'").update()
+    }
+
+    /** DEV rows count toward the dev/eval budget. Leave them and a few runs trip the $8 refuse-at. */
+    @AfterEach
+    fun deleteUsageRows() {
+        if (::userId.isInitialized) {
+            jdbc.sql("DELETE FROM llm_usage WHERE user_id = :userId").param("userId", userId).update()
+        }
     }
 
     @Test

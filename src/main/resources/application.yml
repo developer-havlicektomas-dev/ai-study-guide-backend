@@ -34,8 +34,21 @@ studyguide:
     api-key: ${DEV_API_KEY:}
     # POST /api/v1/dev/llm/ping is not registered unless this is true.
     llm-ping-enabled: ${DEV_LLM_PING_ENABLED:false}
+    # POST /api/v1/dev/jobs/dummy is not registered unless this is true.
+    dummy-jobs-enabled: ${DEV_DUMMY_JOBS_ENABLED:false}
     # X-Plan: PRO is ignored unless this is true. Users are FREE until Phase 11.
     plan-override-enabled: ${DEV_PLAN_OVERRIDE_ENABLED:false}
+  jobs:
+    worker-count: ${JOBS_WORKER_COUNT:2}
+    poll-interval: ${JOBS_POLL_INTERVAL:500ms}
+    # A RUNNING lock older than this is re-queued, or FAILED once attempts are used up.
+    lock-timeout: ${JOBS_LOCK_TIMEOUT:10m}
+    retry-base: ${JOBS_RETRY_BASE:1s}
+    retry-cap: ${JOBS_RETRY_CAP:60s}
+    heartbeat-interval: ${JOBS_HEARTBEAT_INTERVAL:15s}
+    event-poll-interval: ${JOBS_EVENT_POLL_INTERVAL:250ms}
+    max-attempts: ${JOBS_MAX_ATTEMPTS:3}
+    shutdown-wait: ${JOBS_SHUTDOWN_WAIT:20s}
   llm:
     # Kill switch. false → 503 LLM_DISABLED before any cap is checked.
     enabled: ${LLM_ENABLED:true}

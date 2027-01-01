@@ -99,4 +99,16 @@ class MeEndpointTest(
             jsonPath("$.code") { value("NOT_FOUND") }
         }
     }
+
+    @Test
+    fun `dev dummy jobs are not registered unless enabled`() {
+        mvc.post("/api/v1/dev/jobs/dummy") {
+            header(API_KEY_HEADER, key)
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"steps":1,"stepMillis":0}"""
+        }.andExpect {
+            status { isNotFound() }
+            jsonPath("$.code") { value("NOT_FOUND") }
+        }
+    }
 }
