@@ -6,7 +6,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
 
-/** Who is paying. Every user is FREE until entitlements land in Phase 11. */
+/** Who is paying. [dev.havlicek.studyguide.llm.PlanResolver] reads `entitlement`; no active PRO row is FREE. */
 enum class Plan { FREE, PRO }
 
 /** What the model is being asked to do. The routing table is job × plan. */
@@ -77,8 +77,8 @@ data class ProfileOverride(
 data class LlmCaps(
     /** All users together, UTC day. Default matches the learning project's global cap; override with the env var. */
     val globalDailyUsd: BigDecimal = BigDecimal("5"),
-    val freeMonthlyUsd: BigDecimal = BigDecimal("0.30"),
-    val proMonthlyUsd: BigDecimal = BigDecimal("5"),
+    val freeMonthlyUsd: BigDecimal = BigDecimal("0.50"),
+    val proMonthlyUsd: BigDecimal = BigDecimal("15"),
     /** What `devSpend` prints as the ceiling. The guard refuses earlier, at [devRefuseAtUsd]. */
     val devBudgetUsd: BigDecimal = BigDecimal("10"),
     val devRefuseAtUsd: BigDecimal = BigDecimal("8"),

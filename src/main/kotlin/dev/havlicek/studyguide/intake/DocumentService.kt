@@ -7,7 +7,10 @@ import dev.havlicek.studyguide.ingestion.PdfTextExtractor
 import dev.havlicek.studyguide.jobs.JobService
 import dev.havlicek.studyguide.jobs.JobType
 import dev.havlicek.studyguide.llm.Plan
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanCatalog
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaCounter
+import dev.havlicek.studyguide.plans.QuotaTicket
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.Part
 import org.slf4j.LoggerFactory
@@ -83,12 +86,13 @@ class DocumentWriter(
      * [plan] is the plan at upload time, so OCR can route after the request is gone.
      */
     @Transactional
-    fun persist(userId: UUID, staged: List<StagedUpload>, plan: Plan): List<AcceptedDocument> = staged.map { item ->
+    fun persist(userId: UUID, staged: List<StagedUpload>, plan: Plan, quota: QuotaTicket?): List<AcceptedDocument> = staged.map { item ->
         store.insertReceived(userId, item)
         val payload = json.createObjectNode()
         payload.put("documentId", item.id.toString())
         payload.put("maxPages", item.maxPages)
         payload.put("plan", plan.name)
+        quota?.writeOn(payload, item.pageCount)
         val jobId = jobs.enqueue(userId, JobType.EXTRACT_DOCUMENT, payload, null)
         AcceptedDocument(item.id, jobId)
     }
@@ -97,7 +101,8 @@ class DocumentWriter(
 @Service
 class DocumentService(
     private val props: UploadProperties,
-    private val plans: PlanResolver,
+    private val plans: PlanCatalog,
+    private val planGuard: PlanGuard,
     private val storage: UploadStorage,
     private val images: ImageNormalizer,
     private val pdfs: PdfTextExtractor,
@@ -109,8 +114,9 @@ class DocumentService(
     fun acceptFiles(userId: UUID, request: HttpServletRequest): List<AcceptedDocument> {
         val uploads = uploads(request)
         if (uploads.isEmpty()) throw ApiException(ErrorCode.INVALID_REQUEST, "At least one file part named 'file' is required")
-        val plan = plans.resolve(request)
+        val plan = planGuard.resolve(userId, request)
         val limits = props.limits(plan)
+        val pageCap = plans.limits(plan).maxPagesPerUpload
         if (uploads.size > limits.maxFiles) {
             throw ApiException(
                 ErrorCode.TOO_MANY_FILES,
@@ -119,23 +125,26 @@ class DocumentService(
             )
         }
         val staged = mutableListOf<StagedUpload>()
+        var ticket: QuotaTicket? = null
         try {
             for (upload in uploads) {
                 val id = UUID.randomUUID()
                 var tracked = false
                 try {
                     val written = upload.stream.use { storage.writeBounded(id, it, limits.maxBytesPerFile) }
-                    val item = inspect(id, written, upload.contentType, upload.filename, limits.maxPages, limits.maxBytesPerFile)
+                    val item = inspect(id, written, upload.contentType, upload.filename, pageCap, limits.maxBytesPerFile)
+                    planGuard.checkPages(userId, request, plan, item.pageCount)
                     staged += item
                     tracked = true
                 } catch (e: Exception) {
                     // writeBounded already deletes its own directory when the copy fails. inspect() can
-                    // still fail afterwards (bad type, too many pages), and that directory is not in staged yet.
+                    // still fail afterwards (bad type), and that directory is not in staged yet.
                     if (!tracked) storage.delete(id)
                     throw e
                 }
             }
-            val accepted = writer.persist(userId, staged, plan)
+            ticket = planGuard.open(userId, request, plan, emptySet(), QuotaCounter.PAGES, staged.sumOf { it.pageCount })
+            val accepted = writer.persist(userId, staged, plan, ticket)
             accepted.forEach { item ->
                 val file = staged.first { it.id == item.documentId }
                 log.info(
@@ -145,6 +154,7 @@ class DocumentService(
             }
             return accepted
         } catch (e: Exception) {
+            ticket?.release()
             staged.forEach { storage.delete(it.id) }
             throw e
         } finally {
@@ -156,8 +166,9 @@ class DocumentService(
         val body = text ?: throw ApiException(ErrorCode.INVALID_REQUEST, "text is required")
         if (body.isBlank()) throw ApiException(ErrorCode.INVALID_REQUEST, "text is required")
         val cleanTitle = cleanTitle(title)
-        val plan = plans.resolve(request)
+        val plan = planGuard.resolve(userId, request)
         val limits = props.limits(plan)
+        val pageCap = plans.limits(plan).maxPagesPerUpload
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         if (bytes.size.toLong() > limits.maxBytesPerFile) {
             throw ApiException(
@@ -167,25 +178,22 @@ class DocumentService(
             )
         }
         val pageCount = PastedTextPager.split(body, props.textPageChars).size
-        if (pageCount > limits.maxPages) {
-            throw ApiException(
-                ErrorCode.TOO_MANY_PAGES,
-                "This text splits into $pageCount pages; the limit is ${limits.maxPages}",
-                mapOf("pageCount" to pageCount, "maxPages" to limits.maxPages),
-            )
-        }
+        planGuard.checkPages(userId, request, plan, pageCount)
         val id = UUID.randomUUID()
         val staged = mutableListOf<StagedUpload>()
+        var ticket: QuotaTicket? = null
         try {
             val written = storage.writeBounded(id, ByteArrayInputStream(bytes), limits.maxBytesPerFile)
-            staged += StagedUpload(id, cleanTitle, SourceKind.TEXT, TEXT_MIME, written.size, written.sha256, limits.maxPages)
-            val accepted = writer.persist(userId, staged, plan).single()
+            staged += StagedUpload(id, cleanTitle, SourceKind.TEXT, TEXT_MIME, written.size, written.sha256, pageCap, pageCount)
+            ticket = planGuard.open(userId, request, plan, emptySet(), QuotaCounter.PAGES, pageCount)
+            val accepted = writer.persist(userId, staged, plan, ticket).single()
             log.info(
                 "accepted document={} job={} bytes={} mime={} kind={}",
                 accepted.documentId, accepted.jobId, written.size, TEXT_MIME, SourceKind.TEXT,
             )
             return accepted
         } catch (e: Exception) {
+            ticket?.release()
             staged.forEach { storage.delete(it.id) }
             if (staged.isEmpty()) storage.delete(id)
             throw e
@@ -223,18 +231,13 @@ class DocumentService(
         if (MimeSniffer.conflicts(sniffed, contentType, filename)) {
             throw ApiException(ErrorCode.UNSUPPORTED_MEDIA, "File content does not match its declared type")
         }
+        var pageCount = 1
         when (sniffed) {
             SniffedType.JPEG, SniffedType.PNG -> images.normalize(written.path, sniffed)
             SniffedType.PDF -> {
                 val pages = pdfs.pageCount(written.path)
                 if (pages < 1) throw ApiException(ErrorCode.INVALID_REQUEST, "PDF has no pages")
-                if (pages > maxPages) {
-                    throw ApiException(
-                        ErrorCode.TOO_MANY_PAGES,
-                        "This PDF has $pages pages; the limit is $maxPages",
-                        mapOf("pageCount" to pages, "maxPages" to maxPages),
-                    )
-                }
+                pageCount = pages
             }
         }
         if (written.size > maxBytes) {
@@ -249,6 +252,7 @@ class DocumentService(
             sizeBytes = written.size,
             sha256 = written.sha256,
             maxPages = maxPages,
+            pageCount = pageCount,
         )
     }
 

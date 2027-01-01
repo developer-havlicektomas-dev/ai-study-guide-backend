@@ -4,11 +4,14 @@ import dev.havlicek.studyguide.llm.Plan
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.time.Duration
 
-/** Per-plan caps. FREE is the default until entitlements exist; PRO is selected only when the dev override is on. */
+/**
+ * Byte and file-count caps. The page cap is [dev.havlicek.studyguide.plans.PlanLimits.maxPagesPerUpload].
+ * [maxPages] remains so an old UPLOAD_*_MAX_PAGES setting still binds; intake does not enforce it.
+ */
 data class PlanUploadLimits(
     val maxBytesPerFile: Long = 10L * 1024 * 1024,
     val maxFiles: Int = 5,
-    val maxPages: Int = 20,
+    val maxPages: Int = 10,
 )
 
 /**
@@ -31,12 +34,12 @@ data class UploadProperties(
     val free: PlanUploadLimits = PlanUploadLimits(
         maxBytesPerFile = 10L * 1024 * 1024,
         maxFiles = 5,
-        maxPages = 20,
+        maxPages = 10,
     ),
     val pro: PlanUploadLimits = PlanUploadLimits(
         maxBytesPerFile = 25L * 1024 * 1024,
         maxFiles = 20,
-        maxPages = 100,
+        maxPages = 50,
     ),
 ) {
     fun limits(plan: Plan): PlanUploadLimits = if (plan == Plan.PRO) pro else free

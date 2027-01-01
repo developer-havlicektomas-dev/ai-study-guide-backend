@@ -29,6 +29,27 @@ and a multiple-choice quiz in English or Czech. Every quote is an exact slice of
 sends SSE deltas from the EXPLAIN profile. FLASHCARDS and TEST are study-set kinds. A client that disconnects
 cancels the model call; the ledger row is still written once.
 
+**Phase 8**: attempts and grading. `POST /api/v1/study-sets/{id}/attempts` starts a quiz from the study set's
+MCQ, true/false and short-answer questions. MCQ and true/false are scored in the finish request. Free-text
+answers are one `GRADE_ATTEMPT` job and one GRADE call. The verdict comes from the score, not from the model.
+
+**Phase 9**: retrieval and Q&A. A successful extract enqueues `EMBED_DOCUMENT`, which chunks each page
+(character offsets into `document_page.text`) and stores `text-embedding-3-small` vectors in pgvector.
+`POST /api/v1/ask` streams an answer with citations. Every vector query filters `user_id` in SQL. If the
+best hit is below `ASK_MIN_SIMILARITY`, the answer is labeled general knowledge and has no citations.
+
+**Phase 10**: Firebase Authentication (email + password). A verified ID token provisions one user by `uid`.
+`POST /api/v1/me/consent` records "confirmed 15+" plus the current terms and privacy versions. No date of
+birth is stored. Upload, generation, explain, ask and attempts return 403 `CONSENT_REQUIRED` until that
+consent is current. API keys stay for dev/CI and are treated as already consented.
+
+**Phase 11**: FREE and PRO limits. The plan is the `entitlement` row (no row, inactive, or expired is FREE).
+Daily quotas and the monthly USD cap are checked before a model call. `GET /api/v1/plans` is public.
+
+**Phase 12**: RevenueCat. A webhook stores the event and re-reads active entitlements from REST API v2;
+that re-read is what turns PRO on or off. `POST /api/v1/billing/sync` does the same check for the signed-in user.
+No RevenueCat project or key is required to build or test.
+
 ## ⚠️ Never commit secrets
 
 This repository is **public**. Keys, tokens, passwords and service-account files never go into git — not in code,
@@ -101,13 +122,14 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `LLM_ENVIRONMENT` | ledger `environment` | `DEV` (default), `EVAL` or `PROD`. DEV and EVAL share the dev budget |
 | `LLM_SAFETY_IDENTIFIER_SALT` | Responses `safety_identifier` | optional; SHA-256 of `salt + userId` |
 | `LLM_GLOBAL_DAILY_USD` | all users, UTC day | default `5` |
-| `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.30` |
-| `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `5` |
+| `LLM_MONTHLY_CAP_FREE_USD` | per FREE user, UTC month | default `0.50`. Same value as the plan catalogue |
+| `LLM_MONTHLY_CAP_PRO_USD` | per PRO user, UTC month | default `15`. Same value as the plan catalogue |
 | `LLM_DEV_BUDGET_USD` | `devSpend` ceiling | default `10` |
 | `LLM_DEV_REFUSE_AT_USD` | dev/eval guard | default `8` (refuse when DEV+EVAL spend reaches this) |
 | `LLM_LONG_CONTEXT_PRICE_FACTOR` | prompts over 272,000 input tokens | default `1.0` — verify on the OpenAI pricing page |
 | `DEV_LLM_PING_ENABLED` | `POST /api/v1/dev/llm/ping` | default `false` |
-| `DEV_PLAN_OVERRIDE_ENABLED` | `X-Plan: PRO` | default `false`; everyone is FREE until Phase 11 |
+| `DEV_PLAN_OVERRIDE_ENABLED` | `X-Plan: FREE` or `PRO` | default `false`. When false the header is ignored and the plan comes from `entitlement` |
+| `DEV_ENTITLEMENTS_ENABLED` | `PUT /api/v1/dev/entitlements/{userId}` | default `false`. Writes a MANUAL row for local testing |
 | `DEV_DUMMY_JOBS_ENABLED` | `POST /api/v1/dev/jobs/dummy` | default `false`. The dummy handler makes no LLM calls |
 | `JOBS_WORKER_COUNT` | job runner | default `2`. `0` claims nothing |
 | `JOBS_POLL_INTERVAL` | claim loop | default `500ms` |
@@ -124,16 +146,44 @@ Integration tests use a real Postgres (no Testcontainers): `TEST_DB_URL` (defaul
 | `UPLOAD_TEXT_PAGE_CHARS` | pasted text pages | default `3000` |
 | `UPLOAD_FREE_MAX_BYTES` | FREE plan | default `10485760` (10 MB) per file |
 | `UPLOAD_FREE_MAX_FILES` | FREE plan | default `5` per request |
-| `UPLOAD_FREE_MAX_PAGES` | FREE plan | default `20` per document |
+| `UPLOAD_FREE_MAX_PAGES` | not enforced | default `10`. The page cap is `PLAN_FREE_MAX_PAGES_PER_UPLOAD` |
 | `UPLOAD_PRO_MAX_BYTES` | PRO plan | default `26214400` (25 MB) per file |
 | `UPLOAD_PRO_MAX_FILES` | PRO plan | default `20` per request |
-| `UPLOAD_PRO_MAX_PAGES` | PRO plan | default `100` per document |
+| `UPLOAD_PRO_MAX_PAGES` | not enforced | default `50`. The page cap is `PLAN_PRO_MAX_PAGES_PER_UPLOAD` |
+| `PLAN_FREE_DAILY_GENERATIONS` | FREE generations and explanations | default `3` per UTC day |
+| `PLAN_FREE_DAILY_ASKS` | FREE asks | default `20` per UTC day |
+| `PLAN_FREE_DAILY_GRADES` | FREE free-text grades | default `20` per UTC day |
+| `PLAN_FREE_DAILY_PAGES` | FREE uploaded pages | default `20` per UTC day |
+| `PLAN_FREE_MAX_PAGES_PER_UPLOAD` | FREE upload | default `10`. Over this and within PRO is 402 |
+| `PLAN_PRO_DAILY_GENERATIONS` | PRO generations and explanations | default `50` per UTC day |
+| `PLAN_PRO_DAILY_ASKS` | PRO asks | default `200` per UTC day |
+| `PLAN_PRO_DAILY_GRADES` | PRO free-text grades | default `200` per UTC day |
+| `PLAN_PRO_DAILY_PAGES` | PRO uploaded pages | default `300` per UTC day |
+| `PLAN_PRO_MAX_PAGES_PER_UPLOAD` | PRO upload | default `50`. Over this is 422 `TOO_MANY_PAGES` |
 | `OCR_CONCURRENCY` | OCR page pool | default `3`. PDF pages with a text layer are not part of this |
 | `OCR_RENDER_DPI` | scanned PDF pages | default `150`. Rendered in memory, then scaled to `UPLOAD_IMAGE_LONG_EDGE` |
 | `MULTIPART_MAX_FILE_SIZE` | servlet ceiling | default `32MB`. Above the plan limit; the plan limit is enforced while streaming |
 | `MULTIPART_MAX_REQUEST_SIZE` | servlet ceiling | default `600MB`. Also Tomcat's max POST and swallow size |
 | `SPRING_DOCKER_COMPOSE_ENABLED` | bootRun | `false` when you run your own Postgres |
-| `FIREBASE_PROJECT_ID`, `REVENUECAT_WEBHOOK_AUTH`, `REVENUECAT_API_KEY` | later phases | not used yet |
+| `GRADING_CORRECT_AT` | short-answer verdict | default `0.8`. Score at or above this is `CORRECT` |
+| `GRADING_PARTIAL_AT` | short-answer verdict | default `0.4`. At or above this, and below correct-at, is `PARTIALLY_CORRECT` |
+| `ASK_CHUNK_CHARS` | embedding chunks | default `1200`. Offsets stay inside one page |
+| `ASK_TOP_K` | vector search | default `6` |
+| `ASK_MIN_SIMILARITY` | sufficiency gate | default `0.30` cosine. Below this, the answer is general knowledge and has no citations |
+| `ASK_EMBED_BATCH_SIZE` | embeddings calls | default `64` chunks per call |
+| `ASK_EMBEDDINGS` | embeddings client | `openai` (default) or `hash` (tests; no API call) |
+| `FIREBASE_PROJECT_ID` | Firebase ID tokens | empty disables JWT auth (API keys only). Not a secret. Example: `ai-study-guide-ddcc5` |
+| `FIREBASE_JWK_SET_URI` | signing keys | optional. Default is Google's securetoken JWKS |
+| `CONSENT_TERMS_VERSION` | `POST /me/consent` | default `2026-12-01`. The client must send this exact string |
+| `CONSENT_PRIVACY_VERSION` | `POST /me/consent` | default `2026-12-01` |
+| `CONSENT_EXEMPT_DEV_CALLERS` | API-key users | default `true`. Dev/CI keys are treated as consented |
+| `REVENUECAT_WEBHOOK_AUTH` | webhook `Authorization` | exact dashboard value. Empty rejects every webhook |
+| `REVENUECAT_WEBHOOK_HMAC_SECRET` | optional HMAC | blank skips `X-RevenueCat-Webhook-Signature` |
+| `REVENUECAT_SECRET_API_KEY` | REST API v2 | secret key. Never logged. Empty makes REST calls fail |
+| `REVENUECAT_PROJECT_ID` | REST path | project id, often `proj…` |
+| `REVENUECAT_API_BASE_URL` | REST origin | default `https://api.revenuecat.com`. Use a local mock if you have no project |
+| `REVENUECAT_ACCEPT_SANDBOX` | sandbox events | default `false`. `true` processes `environment=SANDBOX` |
+| `REVENUECAT_PRO_ENTITLEMENT_ID` | PRO mapping | default `pro`. Set the real `entitlement_id` (often `entl…`) |
 
 ## LLM gateway (Phase 2)
 
@@ -180,8 +230,8 @@ part of output and are stored beside it, not added again. Prompts **above 272,00
 |---|---|---|
 | `studyguide.llm.enabled` | true | 503 `LLM_DISABLED` |
 | `studyguide.llm.caps.global-daily-usd` | 5 | 429 `GLOBAL_DAILY_CAP_REACHED` |
-| `studyguide.llm.caps.free-monthly-usd` | 0.30 | 429 `MONTHLY_CAP_REACHED` |
-| `studyguide.llm.caps.pro-monthly-usd` | 5 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.plans.free.monthly-usd` | 0.50 | 429 `MONTHLY_CAP_REACHED` |
+| `studyguide.plans.pro.monthly-usd` | 15 | 429 `MONTHLY_CAP_REACHED` |
 | `studyguide.llm.caps.dev-budget-usd` | 10 | reported by `devSpend` |
 | `studyguide.llm.caps.dev-refuse-at-usd` | 8 | 503 `DEV_BUDGET_REACHED` |
 
@@ -242,12 +292,16 @@ unknown type is 415 `UNSUPPORTED_MEDIA`. Each file is copied into `{UPLOAD_TEMP_
 `0700`, file `0600`) and the copy stops as soon as the plan's byte limit is crossed: 413 `PAYLOAD_TOO_LARGE` and the
 partial file is deleted. Too many files or pages is 422 (`TOO_MANY_FILES`, `TOO_MANY_PAGES`).
 
-| Plan | Bytes / file | Files / request | Pages / document |
-|---|---|---|---|
-| FREE | 10 MB | 5 | 20 |
-| PRO | 25 MB | 20 | 100 |
+| Plan | Bytes / file | Files / request | Pages / upload | Pages / UTC day |
+|---|---|---|---|---|
+| FREE | 10 MB | 5 | 10 | 20 |
+| PRO | 25 MB | 20 | 50 | 300 |
 
-Everyone is FREE until Phase 11. With `DEV_PLAN_OVERRIDE_ENABLED=true`, `X-Plan: PRO` selects the PRO row.
+The byte and file limits come from `studyguide.upload`. The page limits come from `studyguide.plans`.
+An upload inside the caller's plan is accepted. More pages than that plan allows, but still inside the
+highest plan, is 402 `PLAN_FEATURE_LOCKED` (upgrading fixes it). More pages than every plan allows is
+422 `TOO_MANY_PAGES`. With no entitlement row the caller is FREE. `X-Plan` is ignored unless
+`DEV_PLAN_OVERRIDE_ENABLED=true`.
 `spring.servlet.multipart` (32 MB / 600 MB) is only a process-wide ceiling above those limits.
 
 The response is **202** and a JSON **array** of `{documentId, jobId}`, one entry per file. Each file is its own
@@ -376,14 +430,229 @@ curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
 curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID"
 ```
 
-## API (Phase 1, 2, 3, 4, 5, 6 and 7)
+## Attempts (Phase 8)
+
+`POST /api/v1/study-sets/{id}/attempts` is **201** `{attemptId, questions}` for a study set the caller owns.
+The set must be `READY` (otherwise 409). A set with no quiz and no test questions is 422. Flashcards are not
+questions. Each question is `MCQ` (options, no correct index), `TRUE_FALSE` (the statement only) or
+`SHORT_ANSWER` (the question only). The model answer, the rubric and the explanation stay hidden.
+
+`PUT /api/v1/attempts/{id}/answers/{questionId}` replaces that question's response. MCQ sends
+`{"selectedOptionIndex": 0}`, true/false sends `{"value": true}`, short answer sends `{"text": "..."}`.
+A field that does not match the question type is 422. After finish, the same call is 409.
+
+`POST /api/v1/attempts/{id}/finish` scores every MCQ and true/false question immediately. An unanswered
+question scores 0 and is not sent to the model. When every answer is closed-form, the response is **200**
+and the attempt is `GRADED`. When any short answer has text, the response is **202** `{attemptId, jobId}`
+and one `GRADE_ATTEMPT` job makes a single GRADE call (effort `none`) for all of them. The same
+`Idempotency-Key` returns that 200 or 202 again and does not grade twice. A second finish without the key
+is 409. A retry of the job skips answers that already have `gradedBy`.
+
+The model returns a score from 0 to 1, feedback (1–3 sentences in the study set's language) and
+`missingPoints`. The verdict is computed here: `GRADING_CORRECT_AT` (default 0.8) and above is `CORRECT`,
+`GRADING_PARTIAL_AT` (default 0.4) and above is `PARTIALLY_CORRECT`, otherwise `INCORRECT`. A student answer
+that contradicts the source quote on where the process happens is capped below 0.3. The quote, the model
+answer, the rubric and the student text are data inside a fenced block, not instructions. None of them are
+logged. The call is one `llm_usage` row with operation `GRADE`.
+
+`GET /api/v1/attempts/{id}` is `IN_PROGRESS`, `GRADING`, `GRADED` or `FAILED`. Score, verdict, feedback,
+`missingPoints`, `gradedBy` and the answer key are included only when the status is `GRADED`. Another
+user's attempt is 404.
+
+```bash
+ATTEMPT=$(curl -s -X POST -H "X-API-Key: $API_KEY" \
+  "localhost:8080/api/v1/study-sets/$STUDY_SET_ID/attempts")
+# 201 {"attemptId":"...","questions":[{"id":"...","number":1,"type":"MCQ","question":"...","options":["..."]}]}
+
+ATTEMPT_ID=$(printf '%s' "$ATTEMPT" | sed -n 's/.*"attemptId":"\([^"]*\)".*/\1/p')
+QUESTION_ID=$(printf '%s' "$ATTEMPT" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+
+curl -s -X PUT -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"selectedOptionIndex":0}' \
+  "localhost:8080/api/v1/attempts/$ATTEMPT_ID/answers/$QUESTION_ID"
+
+curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Idempotency-Key: grade-demo-1' \
+  "localhost:8080/api/v1/attempts/$ATTEMPT_ID/finish"
+# 200 when there is no free text, otherwise 202 {"attemptId":"...","jobId":"..."}
+
+curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/attempts/$ATTEMPT_ID"
+```
+
+## Firebase auth and consent (Phase 10)
+
+`FIREBASE_PROJECT_ID` empty (the default) leaves Firebase off. API keys work as before.
+
+When it is set, the API accepts `Authorization: Bearer <Firebase ID token>` next to `X-API-Key`. Both become the
+same `CurrentCaller`. The token is checked against issuer `https://securetoken.google.com/<project id>`, audience
+equal to the project id, expiry, issued-at, a non-empty `sub` (the Firebase uid), and Google's securetoken JWKS
+(`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`). `email_verified`
+must be boolean `true`, otherwise the response is 403 `EMAIL_NOT_VERIFIED`. The first valid token for a uid inserts
+one `app_user` row (`INSERT … ON CONFLICT DO NOTHING`, then select). A later token refreshes the email and does
+not create a second user. If a request sends both headers, the bearer token is the one that is authenticated, and
+an invalid token is 401 even when the API key would have been valid.
+
+`GET /api/v1/me` returns the id, email, `authenticatedVia` (`API_KEY` or `FIREBASE`), `devUser`, and `consent`
+(stored flag, versions, `satisfied`, `devExempt`, and the required versions). `POST /api/v1/me/consent` takes
+
+```json
+{"ageConfirmed15Plus": true, "termsVersion": "2026-12-01", "privacyVersion": "2026-12-01"}
+```
+
+`ageConfirmed15Plus: false` is 422 and does not erase a consent already stored. The versions must equal
+`CONSENT_TERMS_VERSION` and `CONSENT_PRIVACY_VERSION`. What is stored is the boolean, the two version strings,
+and timestamps (`age_confirmed_at` of the first confirmation, `consented_at` of the latest acceptance). There is
+no date-of-birth column.
+
+Until that consent matches the current versions, a Firebase caller who uploads, explains, generates a study set,
+asks, or starts or finishes an attempt gets 403 `CONSENT_REQUIRED`. `detail` follows `Accept-Language` (`en` or
+`cs`) and otherwise `preferredLanguage`. `/me`, `/me/consent`, reads, deletes and job cancel stay available.
+API-key callers are dev/CI users (`devUser: true`). With `CONSENT_EXEMPT_DEV_CALLERS=true` (the default) they are
+`consent.devExempt` and may call those routes without a stored row, so current tests and scripts keep working.
+
+Every resource route loads or writes rows with the caller's user id. Another user's document, study set, job or
+attempt is 404, the same as a missing id. Ask and explain do that check before any model call, and vector search
+filters `user_id` in SQL.
+
+### Try a real Firebase project
+
+No service-account JSON is required. Set `FIREBASE_PROJECT_ID=ai-study-guide-ddcc5` (or another project you own)
+and restart. In the Firebase console, enable Email/Password, create a user, and mark the email verified. Sign in
+with the Identity Toolkit REST API using the project's Web API key from Project settings. That key belongs in
+your local shell, not in git. The request is `accounts:signInWithPassword` with the email, the password, and
+`returnSecureToken: true`. The response field `idToken` is the bearer token (about one hour). Do not commit it.
+
+```bash
+curl -s -H "Authorization: Bearer $FIREBASE_ID_TOKEN" localhost:8080/api/v1/me
+curl -s -X POST -H "Authorization: Bearer $FIREBASE_ID_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"ageConfirmed15Plus":true,"termsVersion":"2026-12-01","privacyVersion":"2026-12-01"}' \
+  localhost:8080/api/v1/me/consent
+curl -s -X POST -H "Authorization: Bearer $FIREBASE_ID_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"title":"Notes","text":"Mitosis copies a cell."}' \
+  localhost:8080/api/v1/documents/text
+```
+
+Tests sign tokens locally (Nimbus, an RSA key created in the test process, a JWKS stub). They do not call Google
+or OpenAI.
+
+## Plans, quotas and the monthly cap (Phase 11)
+
+`GET /api/v1/plans` is public. It lists FREE and PRO: the model (`gpt-6-luna` or `gpt-6.1-terra`), the daily counters, the page cap, the monthly USD cap, and the feature flags. FREE includes flashcards, tests and Q&A. PRO adds HARD difficulty. Explanation, quiz and OCR stay on every plan.
+
+The caller's plan is the `entitlement` row, read on every request. No row, `status = INACTIVE`, or `expires_at` in the past is FREE. `source` is `MANUAL` (dev) or `REVENUECAT` (Phase 12). A RevenueCat sync does not overwrite a MANUAL row. A downgrade is visible on the next HTTP call. A job already queued keeps the plan stamped on its payload.
+
+Before a study set, an explanation, an ask, a free-text grade, or an upload spends anything, the request is checked in this order: authentication, consent, feature (402), monthly cap (429), then the daily take (429). The slot is one row in `usage_daily` (user, UTC day, counter). The take is a single `INSERT … ON CONFLICT … DO UPDATE … WHERE used + amount <= limit RETURNING`. A failed model call or a job that ends `FAILED` or `CANCELLED` gives the slot back. A succeeded job keeps it.
+
+| Counter | What takes one slot |
+|---|---|
+| `GENERATION` | `POST /study-sets` and `POST /documents/{id}/explain/stream` share this counter |
+| `ASK` | `POST /ask` |
+| `GRADE` | `POST /attempts/{id}/finish` only when a free-text answer needs the model |
+| `PAGES` | the page count of an accepted upload |
+
+OCR and embedding jobs do not take another daily slot. They still go through the monthly cap inside the gateway.
+
+`GET /api/v1/usage` adds the caller's plan, each counter's used / limit / remaining, pages today, month-to-date USD against the cap, and the UTC reset times (`dailyResetsAt`, `monthlyResetsAt`).
+
+| Status | Code | When | `Retry-After` |
+|---|---|---|---|
+| 402 | `PLAN_FEATURE_LOCKED` | HARD, a feature the plan lacks, or more pages than this plan allows | none. An upgrade fixes it |
+| 429 | `QUOTA_EXCEEDED` | daily generations, asks, grades or pages | seconds until the next UTC midnight |
+| 429 | `MONTHLY_CAP_REACHED` | month-to-date `llm_usage` cost has reached the plan cap | seconds until 00:00 UTC on the 1st |
+
+The body carries `limit`, `used` and `resetAt`. `detail` is English or Czech, from `Accept-Language` and otherwise `preferredLanguage`.
+
+The dev route is off unless `DEV_ENTITLEMENTS_ENABLED=true`. It writes `source = MANUAL` and clears any store, environment and RevenueCat id:
+
+```bash
+curl -s -X PUT -H "X-API-Key: $DEV_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"plan":"PRO","status":"ACTIVE"}' \
+  localhost:8080/api/v1/dev/entitlements/$USER_ID
+```
+
+The same row from SQL, with the flag left off:
+
+```sql
+INSERT INTO entitlement (user_id, plan, source, status)
+VALUES ('00000000-0000-0000-0000-000000000000', 'PRO', 'MANUAL', 'ACTIVE')
+ON CONFLICT (user_id) DO UPDATE SET
+    plan = EXCLUDED.plan,
+    source = 'MANUAL',
+    status = EXCLUDED.status,
+    store = NULL,
+    environment = NULL,
+    expires_at = NULL,
+    rc_customer_id = NULL,
+    updated_at = now();
+```
+
+`status` is `ACTIVE` or `INACTIVE`. An optional `expiresAt` (ISO-8601) makes a PRO row FREE once that instant has passed.
+
+## Billing (Phase 12)
+
+A store purchase turns PRO on, and an expiry or refund turns it off, only after this server re-reads RevenueCat. The webhook is the trigger. The REST response is the plan.
+
+**This was not tested against a live RevenueCat project.** No project id or secret key was available. Tests use JSON fixtures modelled on the official samples, a test double for REST, and a local HTTP server that checks the request shape. A sandbox purchase in the stores was not made. When a project exists, the same code path is what a test purchase will hit.
+
+Docs:
+
+- [Webhooks](https://www.revenuecat.com/docs/integrations/webhooks)
+- [Event types and fields](https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields)
+- [REST API v2](https://www.revenuecat.com/docs/api-v2)
+
+### What the server does
+
+`POST /webhooks/revenuecat` is not a Firebase route. It checks the `Authorization` header against `REVENUECAT_WEBHOOK_AUTH` with `MessageDigest.isEqual` (both sides are SHA-256 hashed first, so lengths do not short-circuit the compare). If `REVENUECAT_WEBHOOK_HMAC_SECRET` is set, it also checks `X-RevenueCat-Webhook-Signature`. The documented form is `t=<unix seconds>,v1=<hex>`. The HMAC-SHA256 is over the raw bytes of `t`, a dot, and the body, before JSON parsing. `t` must be within five minutes. A missing config value for the authorization header rejects every call. A wrong check is 401 and nothing is stored.
+
+A valid event is inserted into `billing_event` (primary key is the RevenueCat event id) and the handler returns `200 {"received":true}` without waiting for REST. A duplicate id is a no-op: the row stays as it was and REST is not called again. Processing runs on a virtual thread and retries until `REVENUECAT_MAX_ATTEMPTS` (default 5). A REST failure leaves the row and marks it `FAILED` after the last attempt; the webhook has already answered 200. `environment=SANDBOX` is stored and ignored unless `REVENUECAT_ACCEPT_SANDBOX=true`.
+
+The worker calls `GET /v2/projects/{project_id}/customers/{app_user_id}/active_entitlements` with `Authorization: Bearer` the secret key. The customer id is the Firebase uid. HTTP 404 is an empty list. `next_page` is followed only on the configured host. The secret key is never written to logs or error text.
+
+`app_user_id` must equal the Firebase uid. `$RCAnonymousID:` values are stored on the event and not looked up. An unknown uid is stored and ignored. A `TRANSFER` re-syncs every id in `transferred_from` and `transferred_to` (and `app_user_id` when present). Other event types only sync `app_user_id`. Aliases stay in the payload and are not extra targets.
+
+The entitlement id from REST (`REVENUECAT_PRO_ENTITLEMENT_ID`, default `pro`) maps to plan PRO. No active match, or a match whose `expires_at` is already past, is FREE and `INACTIVE`. `expires_at` on our row is the REST value (`null` means lifetime). Phase 11 already treats a past `expires_at` as FREE on the next request. Webhook fields such as `entitlement_ids` and `expiration_at_ms` do not decide the plan, so an `EXPIRATION` that arrives before a `RENEWAL` stays PRO when REST still lists the entitlement. `CANCELLATION` and `BILLING_ISSUE` behave the same way: access changes only when the re-read says so.
+
+`store` is written only for `APP_STORE` and `PLAY_STORE` (the V11 check). Other RevenueCat stores are stored as null. A null store or environment on a later update keeps the previous value.
+
+**MANUAL rows are left alone.** A RevenueCat sync will not replace `source = MANUAL`. The dev route and the SQL in the plans section write MANUAL on purpose, and that write replaces a RevenueCat row. Delete the MANUAL row when a store purchase should take over. Until then the event is still marked processed, so it is not retried, and `detail` is `MANUAL_ENTITLEMENT`.
+
+`POST /api/v1/billing/sync` is the app's forced re-check after a purchase. It needs an API key or a Firebase token, and current consent (the same allowlist as uploads). It is limited to `REVENUECAT_SYNC_PER_MINUTE` calls per user (default 6) over a rolling minute; the next one is 429 `RATE_LIMITED` with `Retry-After`. REST failure is 502 `BILLING_UNAVAILABLE`. The body includes the entitlement and `applied` / `detail`.
+
+### Dashboard
+
+1. In the RevenueCat project, open Integrations → Webhooks → Add new configuration.
+2. URL: `https://<host>/webhooks/revenuecat`.
+3. Set the authorization header to the same string as `REVENUECAT_WEBHOOK_AUTH` (include a `Bearer ` prefix only if you put one in the env var). The app compares the whole header.
+4. Choose production, sandbox, or both. Sandbox events are dropped here unless `REVENUECAT_ACCEPT_SANDBOX=true`.
+5. Optional: enable HMAC signing and put the one-time secret in `REVENUECAT_WEBHOOK_HMAC_SECRET`. Rotating it in the dashboard invalidates the old value immediately.
+6. Create a secret API key with customer read permission and set `REVENUECAT_SECRET_API_KEY`. Set `REVENUECAT_PROJECT_ID` from the project.
+7. Set `REVENUECAT_PRO_ENTITLEMENT_ID` to the entitlement id REST returns (`entitlement_id`, often `entl…`), not only the display name. The default `pro` matches these fixtures and a project that actually uses that id.
+8. In the mobile SDK, set the app user id to the Firebase uid before purchase. Anonymous ids are ignored.
+
+`REVENUECAT_API_BASE_URL` defaults to `https://api.revenuecat.com`. Point it at a local mock when you do not have a project. Optional knobs: `REVENUECAT_SYNC_PER_MINUTE`, `REVENUECAT_MAX_ATTEMPTS`, `REVENUECAT_RETRY_BASE`, `REVENUECAT_POLL_INTERVAL`, `REVENUECAT_STALE_LOCK`, `REVENUECAT_REQUEST_TIMEOUT`.
+
+### Limits of what is verified
+
+- Fixtures and the REST double only. No call was made to `api.revenuecat.com`.
+- HMAC was checked against the documented `t` + `.` + raw body algorithm, including a fixed test vector, not against a signature RevenueCat produced.
+- A local server checked the v2 path, the bearer header, pagination, a 404, and that `next_page` cannot leave the configured host.
+- With a real project and `REVENUECAT_ACCEPT_SANDBOX=true`, a sandbox purchase whose app user id is the Firebase uid should flip the plan through this path. That step has not been run.
+
+## API (Phase 1 through 12)
+
+Authentication on the routes below is `X-API-Key` or, when Firebase is enabled, `Authorization: Bearer`.
+Firebase callers need current consent before upload, explain, study-set creation, ask, and attempts.
 
 | Method & path | Auth | |
 |---|---|---|
 | `GET /actuator/health` | public | `{"status":"UP"}` |
-| `GET /api/v1/me` | `X-API-Key` | profile of the key's user |
-| `GET /api/v1/usage` | `X-API-Key` | UTC month-to-date and today: calls, tokens, cost, plus plan and monthly cap |
-| `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway |
+| `GET /api/v1/plans` | public | FREE and PRO limits, models and feature flags. No API key |
+| `POST /webhooks/revenuecat` | RevenueCat `Authorization` | not Firebase. Optional HMAC. 200 before REST. Duplicate event id is a no-op |
+| `POST /api/v1/billing/sync` | API key or Firebase | consent required. Re-reads REST and updates a REVENUECAT row. 429 after 6/minute. Does not overwrite MANUAL |
+| `GET /api/v1/me` | API key or Firebase | id, email, consent status, required versions. Works before consent |
+| `POST /api/v1/me/consent` | API key or Firebase | `{ageConfirmed15Plus, termsVersion, privacyVersion}`. False age or a wrong version is 422. Works before consent |
+| `GET /api/v1/usage` | `X-API-Key` | plan, daily used/remaining per counter, pages today, month-to-date USD against the cap, UTC reset times, plus the token totals |
+| `POST /api/v1/dev/llm/ping` | `X-API-Key` | only when `DEV_LLM_PING_ENABLED=true`. One short GRADE (or `{"job":"ASK"}`) call through the gateway. Counts against the daily slot |
+| `PUT /api/v1/dev/entitlements/{userId}` | `X-API-Key` | only when `DEV_ENTITLEMENTS_ENABLED=true`. Body `{plan, status?, expiresAt?}`. Unknown user is 404. Does not require consent |
 | `POST /api/v1/dev/jobs/dummy` | `X-API-Key` | only when `DEV_DUMMY_JOBS_ENABLED=true`. 202 `{"jobId"}`. Optional `Idempotency-Key`. Body `{steps, stepMillis, failTimes?}` |
 | `GET /api/v1/jobs/{id}` | `X-API-Key` | status, progress, message, result, error, attempts. Another user's job is 404 |
 | `GET /api/v1/jobs/{id}/events` | `X-API-Key` | `text/event-stream`. `Last-Event-ID` resumes. Ends on succeeded / failed / cancelled |
@@ -396,6 +665,10 @@ curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID
 | `POST /api/v1/documents/{id}/explain/stream` | `X-API-Key` | SSE. `delta` text, then `done` usage (`ttftMs`). 404 / 409 before the stream. Kill switch is 503 `LLM_DISABLED` |
 | `POST /api/v1/study-sets` | `X-API-Key` | JSON body above. 202 `{studySetId, jobId}`. Optional `Idempotency-Key`. Kinds include FLASHCARDS and TEST |
 | `GET /api/v1/study-sets/{id}` | `X-API-Key` | explanation, quiz, flashcards, test, citations (`pageNo`, offsets, verbatim quote). Another user is 404 |
+| `POST /api/v1/study-sets/{id}/attempts` | `X-API-Key` | 201 `{attemptId, questions}` without the answer key. 404 if the set is not yours. 409 if it is not `READY` |
+| `PUT /api/v1/attempts/{id}/answers/{questionId}` | `X-API-Key` | `{selectedOptionIndex}` or `{value}` or `{text}`. 409 after finish. 404 for another user |
+| `POST /api/v1/attempts/{id}/finish` | `X-API-Key` | 200 graded, or 202 `{attemptId, jobId}` when free text needs `GRADE_ATTEMPT`. Optional `Idempotency-Key`. Finishing again is 409 |
+| `GET /api/v1/attempts/{id}` | `X-API-Key` | `IN_PROGRESS`, `GRADING`, `GRADED` or `FAILED`. Scores and the answer key only when `GRADED`. Another user is 404 |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 
@@ -405,4 +678,7 @@ Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 ```
 
 API keys are random 256-bit tokens; the database stores only their SHA-256 (`api_key.key_hash`) and the check uses a
-constant-time comparison. They are for dev/CI; mobile clients will use Firebase ID tokens (Phase 10).
+constant-time comparison. They are for dev/CI. Mobile clients send a Firebase ID token as `Authorization: Bearer`.
+An unverified email is 403 `EMAIL_NOT_VERIFIED`. A Firebase caller without current 15+ / terms / privacy consent
+is 403 `CONSENT_REQUIRED` on upload, explain, study generation, ask, and attempts. `GET /plans` and `GET /usage` do not need consent. `detail` is English or Czech
+(`Accept-Language`, otherwise `preferredLanguage`) for consent errors and for `PLAN_FEATURE_LOCKED`, `QUOTA_EXCEEDED` and `MONTHLY_CAP_REACHED`. Other error details stay English.
