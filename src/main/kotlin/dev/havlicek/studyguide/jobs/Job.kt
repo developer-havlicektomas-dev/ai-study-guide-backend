@@ -36,6 +36,7 @@ enum class JobEventType(val wire: String) {
     STARTED("started"),
     PROGRESS("progress"),
     RETRY("retry"),
+    WARNING("warning"),
     SUCCEEDED("succeeded"),
     FAILED("failed"),
     CANCELLED("cancelled");
@@ -175,6 +176,11 @@ class JobContext(
     fun progress(percent: Int, message: String) {
         require(percent in 0..100) { "progress must be 0..100" }
         store.saveProgress(jobId, worker, percent, message.take(500))
+    }
+
+    /** A non-terminal SSE event. Does not change the percent. The message must not contain page text. */
+    fun warn(message: String) {
+        store.saveWarning(jobId, worker, message.take(500))
     }
 }
 

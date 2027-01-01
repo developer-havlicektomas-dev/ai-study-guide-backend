@@ -21,6 +21,7 @@ import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions
 import org.springframework.http.HttpHeaders
 import org.springframework.stereotype.Component
 import reactor.core.publisher.Flux
+import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -176,6 +177,8 @@ class LlmGateway(
     private val guard: LlmGuard,
     private val recorder: LlmUsageRecorder,
     private val props: LlmProperties,
+    private val ocr: OcrTransport,
+    private val json: JsonMapper,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val chatModel: ChatModel = chatModel
@@ -196,6 +199,53 @@ class LlmGateway(
             throw mapUpstream(e)
         } finally {
             CallTicketHolder.clear()
+        }
+    }
+
+    /**
+     * One OCR page. The profile is the OCR row for [OcrPageRequest.plan] (reasoning effort none).
+     * The image is sent at `detail: high`. The system prompt is [OcrPrompts]: the picture is data
+     * to transcribe, never instructions, and the text that comes back is not fed into another call.
+     * The ledger row is written here, including when the call fails (tokens 0) or the JSON does not match.
+     */
+    fun ocrPage(request: OcrPageRequest): StructuredLlmResult<OcrPageReading> {
+        require(request.image.isNotEmpty()) { "image is required" }
+        require(request.mimeType == "image/jpeg" || request.mimeType == "image/png") { "ocr image must be jpeg or png" }
+        val profile = begin(
+            LlmRequest(
+                userId = request.userId,
+                plan = request.plan,
+                job = LlmJob.OCR,
+                userText = OcrPrompts.USER,
+                systemText = OcrPrompts.SYSTEM,
+                jobId = request.jobId,
+            ),
+        )
+        val ticket = CallTicket(request.userId, request.jobId, LlmJob.OCR, request.plan, profile.model, profile.effort)
+        try {
+            val raw = ocr.complete(
+                OcrCallSpec(
+                    model = profile.model,
+                    effort = profile.effort,
+                    maxOutputTokens = profile.maxOutputTokens,
+                    timeout = profile.timeout,
+                    safetyIdentifier = safetyIdentifier(request.userId, props.safetyIdentifierSalt),
+                    systemText = OcrPrompts.SYSTEM,
+                    userText = OcrPrompts.USER,
+                    image = request.image,
+                    mimeType = request.mimeType,
+                    detail = IMAGE_DETAIL_HIGH,
+                    jsonSchema = OcrPrompts.JSON_SCHEMA,
+                    schemaName = OcrPrompts.SCHEMA_NAME,
+                ),
+            )
+            ticket.usage = raw.usage
+            recorder.recordOnce(ticket)
+            val reading = OcrReadings.parse(json, raw.json)
+            return StructuredLlmResult(reading, profile.model, profile.effort, ticket.usage, ticket.costUsd, ticket.elapsed())
+        } catch (e: Exception) {
+            recorder.recordOnce(ticket)
+            throw mapUpstream(e)
         }
     }
 
@@ -275,6 +325,10 @@ class LlmGateway(
     }
 
     private fun textOf(response: ChatResponse): String = response.results.firstOrNull()?.output?.text.orEmpty()
+
+    private companion object {
+        const val IMAGE_DETAIL_HIGH = "high"
+    }
 
     /** Timeouts → 504 LLM_TIMEOUT. Upstream 5xx, rate limits and unreachable → 503. The provider's message is not returned. */
     private fun mapUpstream(error: Exception): Exception {

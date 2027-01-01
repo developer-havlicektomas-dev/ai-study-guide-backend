@@ -54,7 +54,7 @@ class DocumentStore(
 
     fun pages(documentId: UUID): List<PageRecord> = jdbc.sql(
         """
-        SELECT page_no, text, extraction, legibility, unreadable::text AS unreadable, model
+        SELECT page_no, text, extraction, language, legibility, unreadable::text AS unreadable, model
         FROM document_page
         WHERE document_id = :id
         ORDER BY page_no
@@ -69,17 +69,21 @@ class DocumentStore(
         """.trimIndent()
     ).param("id", id).update() == 1
 
-    fun saveReady(id: UUID, pages: List<PageInsert>) {
+    fun saveReady(id: UUID, pages: List<PageInsert>, language: String?, subject: String?) {
         val open = lockActive(id)
         if (!open) throw JobPermanentException("Document not found", "NOT_FOUND")
         replacePages(id, pages)
         jdbc.sql(
             """
             UPDATE document
-            SET status = 'READY', page_count = :count, error = NULL
+            SET status = 'READY', page_count = :count, language = :language, subject = :subject, error = NULL
             WHERE id = :id AND deleted_at IS NULL
             """.trimIndent()
-        ).param("id", id).param("count", pages.size).update()
+        ).param("id", id)
+            .param("count", pages.size)
+            .param("language", language)
+            .param("subject", subject?.take(MAX_SUBJECT)?.takeIf { it.isNotBlank() })
+            .update()
     }
 
     /** Clears any pages so a failed document does not keep a partial extract. */
@@ -143,14 +147,20 @@ class DocumentStore(
         for (page in pages) {
             jdbc.sql(
                 """
-                INSERT INTO document_page (document_id, page_no, text, extraction, unreadable)
-                VALUES (:documentId, :pageNo, :text, :extraction, CAST(:unreadable AS jsonb))
+                INSERT INTO document_page (
+                    document_id, page_no, text, extraction, language, legibility, unreadable, model
+                ) VALUES (
+                    :documentId, :pageNo, :text, :extraction, :language, :legibility, CAST(:unreadable AS jsonb), :model
+                )
                 """.trimIndent()
             ).param("documentId", documentId)
                 .param("pageNo", page.pageNo)
                 .param("text", page.text)
                 .param("extraction", page.extraction.name)
-                .param("unreadable", unreadableJson(page.unreadableCode))
+                .param("language", page.language)
+                .param("legibility", page.legibility)
+                .param("unreadable", unreadableJson(page))
+                .param("model", page.model)
                 .update()
         }
     }
@@ -166,10 +176,15 @@ class DocumentStore(
         return json.writeValueAsString(node)
     }
 
-    private fun unreadableJson(code: String?): String? {
-        if (code == null) return null
+    private fun unreadableJson(page: PageInsert): String? {
+        if (page.unreadableNotes.isNotEmpty()) {
+            val array = json.createArrayNode()
+            page.unreadableNotes.forEach { array.add(it) }
+            return json.writeValueAsString(array)
+        }
+        val code = page.unreadableCode ?: return null
         val message = when (code) {
-            "NO_TEXT_LAYER" -> "No text layer on this page; OCR is Phase 5"
+            "NO_TEXT_LAYER" -> "No text layer on this page"
             else -> code
         }
         return errorJson(code, message)
@@ -199,12 +214,14 @@ class DocumentStore(
         pageNo = getInt("page_no"),
         text = getString("text"),
         extraction = Extraction.valueOf(getString("extraction")),
+        language = getString("language"),
         legibility = getString("legibility"),
         unreadable = getString("unreadable")?.let { json.readTree(it) },
         model = getString("model"),
     )
 
     companion object {
+        private const val MAX_SUBJECT = 200
         private val SELECT_DOC = """
             SELECT id, user_id, title, source_kind, status, language, subject, page_count, mime, size_bytes, sha256,
                    original_deleted_at, error::text AS error, created_at, deleted_at

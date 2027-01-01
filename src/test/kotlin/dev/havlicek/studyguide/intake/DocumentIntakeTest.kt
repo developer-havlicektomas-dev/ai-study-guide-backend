@@ -16,7 +16,11 @@ import dev.havlicek.studyguide.jobs.JobPermanentException
 import dev.havlicek.studyguide.jobs.JobStatus
 import dev.havlicek.studyguide.jobs.JobStore
 import dev.havlicek.studyguide.jobs.WriteOutcome
+import dev.havlicek.studyguide.llm.FakeOcrConfig
+import dev.havlicek.studyguide.llm.FakeOcrTransport
+import dev.havlicek.studyguide.llm.LlmDefaults
 import org.junit.jupiter.api.AfterEach
+import org.springframework.context.annotation.Import
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -56,10 +60,12 @@ import kotlin.test.fail
         "studyguide.dev.plan-override-enabled=true",
         "studyguide.jobs.worker-count=0",
         "studyguide.uploads.free.max-bytes-per-file=65536",
+        "studyguide.ocr.transport=fake",
     ],
 )
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@Import(FakeOcrConfig::class)
 @Timeout(45, unit = TimeUnit.SECONDS)
 class DocumentIntakeTest(
     @Autowired private val mvc: MockMvc,
@@ -73,12 +79,14 @@ class DocumentIntakeTest(
     @Autowired private val sweeper: UploadTempSweeper,
     @Autowired private val jdbc: JdbcClient,
     @Autowired private val json: JsonMapper,
+    @Autowired private val ocr: FakeOcrTransport,
 ) {
     private lateinit var key: String
     private lateinit var userId: UUID
 
     @BeforeEach
     fun user() {
+        ocr.reset()
         key = ApiKeyHasher.generate()
         userId = users.upsertByFirebaseUid("doc-" + UUID.randomUUID(), "student@example.com")
         keys.register(userId, key, "test")
@@ -169,16 +177,19 @@ class DocumentIntakeTest(
             jsonPath("$.pageCount") { value(2) }
             jsonPath("$.pages[0].text") { value("Alpha page") }
             jsonPath("$.pages[0].extraction") { value("TEXT_LAYER") }
-            jsonPath("$.pages[1].text") { value("") }
-            jsonPath("$.pages[1].extraction") { value("TEXT_LAYER") }
-            jsonPath("$.pages[1].unreadable.code") { value("NO_TEXT_LAYER") }
+            jsonPath("$.pages[1].text") { value(FakeOcrTransport.DEFAULT_TEXT) }
+            jsonPath("$.pages[1].extraction") { value("OCR") }
+            jsonPath("$.pages[1].language") { value("en") }
+            jsonPath("$.pages[1].model") { value(LlmDefaults.LUNA) }
             jsonPath("$.originalDeletedAt") { isNotEmpty() }
         }
+        assertEquals(1, ocr.calls().size)
         val jobBody = mvc.get("/api/v1/jobs/$jobId") { header(API_KEY_HEADER, key) }.andExpect {
             status { isOk() }
             jsonPath("$.status") { value("SUCCEEDED") }
             jsonPath("$.result.pageCount") { value(2) }
-            jsonPath("$.result.pagesWithoutText") { value(1) }
+            jsonPath("$.result.ocrPageCount") { value(1) }
+            jsonPath("$.result.pagesWithoutText") { value(0) }
         }.andReturn().response.contentAsString
         assertFalse(jobBody.contains("Alpha page"))
         assertFalse(storage.exists(documentId))
@@ -222,23 +233,23 @@ class DocumentIntakeTest(
     }
 
     @Test
-    fun `image extraction fails once with OCR_NOT_AVAILABLE and the temp file is deleted`() {
+    fun `an image is OCR'd into a READY document and the temp file is deleted`() {
         val (documentId, jobId) = accepted(postFiles(part("photo.jpg", "image/jpeg", TestFiles.jpeg(10, 10)))).single()
         finish(jobId)
         mvc.get("/api/v1/documents/$documentId") { header(API_KEY_HEADER, key) }.andExpect {
             status { isOk() }
-            jsonPath("$.status") { value("FAILED") }
-            jsonPath("$.error.code") { value("OCR_NOT_AVAILABLE") }
-            jsonPath("$.pageCount") { doesNotExist() }
-            jsonPath("$.pages") { isEmpty() }
+            jsonPath("$.status") { value("READY") }
+            jsonPath("$.pages[0].text") { value(FakeOcrTransport.DEFAULT_TEXT) }
+            jsonPath("$.pages[0].extraction") { value("OCR") }
             jsonPath("$.originalDeletedAt") { isNotEmpty() }
         }
         mvc.get("/api/v1/jobs/$jobId") { header(API_KEY_HEADER, key) }.andExpect {
             status { isOk() }
-            jsonPath("$.status") { value("FAILED") }
+            jsonPath("$.status") { value("SUCCEEDED") }
             jsonPath("$.attempts") { value(1) }
-            jsonPath("$.error.code") { value("OCR_NOT_AVAILABLE") }
+            jsonPath("$.result.ocrPageCount") { value(1) }
         }
+        assertEquals(1, ocr.calls().size)
         assertFalse(storage.exists(documentId))
     }
 

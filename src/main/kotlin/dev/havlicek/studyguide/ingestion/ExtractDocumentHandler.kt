@@ -12,27 +12,31 @@ import dev.havlicek.studyguide.jobs.JobContext
 import dev.havlicek.studyguide.jobs.JobHandler
 import dev.havlicek.studyguide.jobs.JobPermanentException
 import dev.havlicek.studyguide.jobs.JobType
+import dev.havlicek.studyguide.llm.Plan
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 
 /**
- * EXTRACT_DOCUMENT. PDF text and pasted text are stored as pages. The original file is deleted by
- * [OriginalDeletionHook] on the way out, including when this handler fails.
+ * EXTRACT_DOCUMENT. A PDF page that already has text is stored as TEXT_LAYER and does not call the
+ * model. Images, and PDF pages with no text layer, are OCR'd. The transcription is stored and is
+ * never sent back to the model as instructions.
  *
- * Images stop here on purpose. Phase 4 normalizes them (EXIF, orientation, long edge) and then
- * refuses OCR. The refusal is permanent so the job is not retried, the document is FAILED with
- * `OCR_NOT_AVAILABLE`, and onFinally still deletes the temp file. Phase 5 replaces [ocrUnavailable].
+ * The original is deleted by [OriginalDeletionHook] once the job is terminal. An OCR failure also
+ * deletes the temp file before the runner retries, so that retry fails with [UPLOAD_EXPIRED]
+ * instead of sending the image again.
  */
 @Component
 class ExtractDocumentHandler(
     private val documents: DocumentStore,
     private val storage: UploadStorage,
     private val pdfs: PdfTextExtractor,
+    private val ocr: OcrService,
     private val props: UploadProperties,
     private val json: JsonMapper,
 ) : JobHandler {
@@ -51,25 +55,63 @@ class ExtractDocumentHandler(
         if (!documents.markProcessing(documentId)) throw JobPermanentException("Document not found", "NOT_FOUND")
         if (ctx.isCancelled()) throw JobCancelledException()
         val path = storage.location(documentId).resolve(UploadStorage.FILE_NAME)
-        if (!Files.isRegularFile(path)) throw JobPermanentException("Upload is no longer available", "UPLOAD_GONE")
-        return when (document.sourceKind) {
-            SourceKind.IMAGE -> ocrUnavailable(documentId)
-            SourceKind.PDF -> store(ctx, documentId, maxPages, document.sizeBytes, extractPdf(ctx, path))
-            SourceKind.TEXT -> store(ctx, documentId, maxPages, document.sizeBytes, extractText(ctx, path))
+        if (!Files.isRegularFile(path)) {
+            documents.markFailed(documentId, UPLOAD_EXPIRED, "The upload expired before it could be read")
+            throw JobPermanentException("The upload expired before it could be read", UPLOAD_EXPIRED)
+        }
+        return try {
+            when (document.sourceKind) {
+                SourceKind.IMAGE -> store(ctx, documentId, maxPages, document.sizeBytes, readImage(ctx, documentId, path, document.mime))
+                SourceKind.PDF -> store(ctx, documentId, maxPages, document.sizeBytes, readPdf(ctx, documentId, path, maxPages))
+                SourceKind.TEXT -> store(ctx, documentId, maxPages, document.sizeBytes, readText(ctx, path))
+            }
+        } catch (e: JobCancelledException) {
+            throw e
+        } catch (e: JobPermanentException) {
+            throw e
+        } catch (e: Exception) {
+            storage.delete(documentId)
+            throw e
         }
     }
 
-    /**
-     * TODO Phase 5: OCR the normalized image at `storage.location(documentId)/original`
-     * (EXIF already stripped, orientation applied, long edge about 1600px) and insert pages with
-     * extraction OCR. Until that exists the image is not readable and the temp file is still deleted.
-     */
-    private fun ocrUnavailable(documentId: UUID): Nothing {
-        documents.markFailed(documentId, OCR_NOT_AVAILABLE, "Image OCR arrives in Phase 5")
-        throw JobPermanentException("Image OCR arrives in Phase 5", OCR_NOT_AVAILABLE)
+    private fun readImage(ctx: JobContext, documentId: UUID, path: Path, mime: String): Extracted {
+        val page = ocr.readImage(ctx, plan(ctx), documentId, path, mime)
+        return Extracted(listOf(page.page), listOf(page), 1)
     }
 
-    private fun extractPdf(ctx: JobContext, path: java.nio.file.Path): List<PageInsert> = try {
+    private fun readPdf(ctx: JobContext, documentId: UUID, path: Path, maxPages: Int): Extracted {
+        val extracted = extractPdf(ctx, path)
+        if (extracted.size > maxPages) {
+            return Extracted(extracted, emptyList(), 0)
+        }
+        val missing = extracted.filter { it.unreadableCode == "NO_TEXT_LAYER" }.map { it.pageNo }
+        if (missing.isEmpty()) return Extracted(extracted, emptyList(), 0)
+        val ocrPages = ocr.readPdfPages(ctx, plan(ctx), documentId, path, missing)
+        val byNo = ocrPages.associateBy { it.page.pageNo }
+        val pages = extracted.map { page ->
+            val read = byNo[page.pageNo]
+            if (page.unreadableCode == null) page else read?.page
+                ?: throw JobPermanentException("OCR missed page ${page.pageNo}", "JOB_FAILED")
+        }
+        return Extracted(pages, ocrPages, missing.size)
+    }
+
+    private fun readText(ctx: JobContext, path: Path): Extracted {
+        if (ctx.isCancelled()) throw JobCancelledException()
+        val text = Files.readString(path, StandardCharsets.UTF_8)
+        val pages = PastedTextPager.split(text, props.textPageChars)
+        ctx.progress(50, "pages ${pages.size}")
+        return Extracted(
+            pages.mapIndexed { index, page ->
+                PageInsert(pageNo = index + 1, text = page, extraction = Extraction.PASTED)
+            },
+            emptyList(),
+            0,
+        )
+    }
+
+    private fun extractPdf(ctx: JobContext, path: Path): List<PageInsert> = try {
         pdfs.extract(path) { pageNo, pageCount ->
             if (ctx.isCancelled()) throw JobCancelledException()
             ctx.progress(percent(pageNo, pageCount), "page $pageNo/$pageCount")
@@ -80,17 +122,8 @@ class ExtractDocumentHandler(
         throw JobPermanentException(e.message ?: "Could not read the PDF", e.code.name)
     }
 
-    private fun extractText(ctx: JobContext, path: java.nio.file.Path): List<PageInsert> {
-        if (ctx.isCancelled()) throw JobCancelledException()
-        val text = Files.readString(path, StandardCharsets.UTF_8)
-        val pages = PastedTextPager.split(text, props.textPageChars)
-        ctx.progress(50, "pages ${pages.size}")
-        return pages.mapIndexed { index, page ->
-            PageInsert(pageNo = index + 1, text = page, extraction = Extraction.PASTED)
-        }
-    }
-
-    private fun store(ctx: JobContext, documentId: UUID, maxPages: Int, sizeBytes: Long, pages: List<PageInsert>): JsonNode {
+    private fun store(ctx: JobContext, documentId: UUID, maxPages: Int, sizeBytes: Long, extracted: Extracted): JsonNode {
+        val pages = extracted.pages
         if (pages.isEmpty()) {
             documents.markFailed(documentId, "INVALID_REQUEST", "Nothing to extract")
             throw JobPermanentException("Nothing to extract", "INVALID_REQUEST")
@@ -100,14 +133,41 @@ class ExtractDocumentHandler(
             throw JobPermanentException("Document has ${pages.size} pages; the limit is $maxPages", "TOO_MANY_PAGES")
         }
         if (ctx.isCancelled()) throw JobCancelledException()
-        documents.saveReady(documentId, pages)
-        val empty = pages.count { it.unreadableCode == "NO_TEXT_LAYER" }
-        log.info("document {} ready pages={} empty={} bytes={}", documentId, pages.size, empty, sizeBytes)
+        val language = documentLanguage(pages)
+        val subject = extracted.ocrPages.firstNotNullOfOrNull { it.subject }
+        documents.saveReady(documentId, pages, language, subject)
+        val blank = pages.count { it.text.isBlank() }
+        val poor = pages.filter { it.legibility == "poor" }.map { it.pageNo }
+        log.info(
+            "document {} ready pages={} ocr={} blank={} poor={} bytes={}",
+            documentId, pages.size, extracted.ocrPageCount, blank, poor.size, sizeBytes,
+        )
         ctx.progress(100, "pages ${pages.size}")
         val result = json.createObjectNode()
         result.put("pageCount", pages.size)
-        result.put("pagesWithoutText", empty)
+        result.put("ocrPageCount", extracted.ocrPageCount)
+        result.put("pagesWithoutText", blank)
+        val warnings = result.putArray("warnings")
+        poor.forEach { pageNo ->
+            val warning = warnings.addObject()
+            warning.put("page", pageNo)
+            warning.put("code", "POOR_LEGIBILITY")
+        }
         return result
+    }
+
+    private fun documentLanguage(pages: List<PageInsert>): String? {
+        val languages = pages.mapNotNull { it.language }.toSet()
+        return when (languages.size) {
+            0 -> null
+            1 -> languages.single()
+            else -> "other"
+        }
+    }
+
+    private fun plan(ctx: JobContext): Plan = when (ctx.payload.path("plan").asString("")) {
+        Plan.PRO.name -> Plan.PRO
+        else -> Plan.FREE
     }
 
     private fun documentId(ctx: JobContext): UUID {
@@ -125,7 +185,9 @@ class ExtractDocumentHandler(
         return (10 + (pageNo * 80 / pageCount)).coerceIn(0, 99)
     }
 
+    private data class Extracted(val pages: List<PageInsert>, val ocrPages: List<OcrPage>, val ocrPageCount: Int)
+
     companion object {
-        const val OCR_NOT_AVAILABLE = "OCR_NOT_AVAILABLE"
+        const val UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
     }
 }

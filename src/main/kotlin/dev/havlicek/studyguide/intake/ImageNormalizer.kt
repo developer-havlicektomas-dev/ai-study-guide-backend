@@ -19,7 +19,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Prepares an image for Phase 5 OCR: apply EXIF orientation, scale the long edge down to about
+ * Prepares an image for OCR: apply EXIF orientation, scale the long edge down to about
  * [UploadProperties.imageLongEdge], and re-encode. Re-encoding is what drops the EXIF segment
  * (the original bytes are never written back). The hash recorded on the document is the upload, not this file.
  */

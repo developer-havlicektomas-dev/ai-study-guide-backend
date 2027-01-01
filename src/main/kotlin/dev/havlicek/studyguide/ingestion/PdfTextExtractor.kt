@@ -14,8 +14,9 @@ import java.nio.file.Path
 
 /**
  * Digital PDF text, one page at a time, with PDFBox. No model call.
- * A page whose stripped text is blank is stored with [Extraction.TEXT_LAYER] and unreadable code
- * `NO_TEXT_LAYER` so Phase 5 knows that page still needs OCR. The page string is not logged.
+ * A page whose stripped text is blank is flagged with unreadable code `NO_TEXT_LAYER`. The extract
+ * handler OCRs those pages and does not store the flag. A page with text is never sent to the model.
+ * The page string is not logged.
  */
 @Component
 class PdfTextExtractor {
