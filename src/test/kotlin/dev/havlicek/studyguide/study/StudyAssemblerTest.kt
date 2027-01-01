@@ -100,6 +100,72 @@ class StudyAssemblerTest {
         assertEquals("grounded", result.answerType)
     }
 
+    @Test
+    fun `an ungrounded flashcard is dropped and a grounded one keeps page offsets`() {
+        val text = "Mitochondria produce ATP for the cell and have their own DNA inside."
+        val page = page(text)
+        val chunks = StudyMaterials.chunks(listOf(page), 1_200)
+        val draft = FlashcardDraft(
+            sufficient = true,
+            insufficientReason = "",
+            title = "Cells",
+            cards = listOf(
+                FlashcardDraftCard("What do they produce?", "ATP", chunks.single().id, "Mitochondria produce ATP"),
+                FlashcardDraftCard("What is invented?", "A nucleus", chunks.single().id, "The nucleus stores pigments"),
+                FlashcardDraftCard("", "missing front", chunks.single().id, "Mitochondria produce ATP"),
+            ),
+        )
+        val (cards, dropped) = StudyAssembler.flashcards(listOf(page), chunks, listOf(draft), count = 2)
+        assertEquals(listOf("QUOTE_NOT_FOUND", "BAD_OPTIONS"), dropped.map { it.reason })
+        assertEquals(listOf("FLASHCARD", "FLASHCARD"), dropped.map { it.kind })
+        val kept = cards.single()
+        assertEquals("What do they produce?", kept.front)
+        assertEquals("ATP", kept.back)
+        assertEquals(text.substring(kept.citation.start, kept.citation.end), kept.citation.quote)
+        assertEquals("Mitochondria produce ATP", kept.citation.quote)
+        assertEquals(1, kept.citation.pageNo)
+    }
+
+    @Test
+    fun `true false and short answer are parsed and ungrounded ones are dropped`() {
+        val text = "Mitochondria produce ATP for the cell and have their own DNA inside."
+        val page = page(text)
+        val chunks = StudyMaterials.chunks(listOf(page), 1_200)
+        val quote = "Mitochondria produce ATP"
+        val draft = TestDraft(
+            sufficient = true,
+            insufficientReason = "",
+            title = "Cells",
+            mcq = listOf(question("What do mitochondria produce?", quote, chunkId = chunks.single().id)),
+            trueFalse = listOf(
+                TrueFalseDraft("Mitochondria produce ATP.", true, "The note says so.", chunks.single().id, quote),
+                TrueFalseDraft("They store pigments.", false, "Not in the note.", chunks.single().id, "The nucleus stores pigments"),
+            ),
+            shortAnswer = listOf(
+                ShortAnswerDraft("Name what mitochondria produce.", "ATP", listOf("ATP", "energy"), chunks.single().id, quote),
+                ShortAnswerDraft("Empty rubric?", "ATP", listOf("  "), chunks.single().id, quote),
+            ),
+        )
+        val (questions, dropped) = StudyAssembler.testQuestions(
+            studySetId, listOf(page), chunks, listOf(draft), TestCounts(mcq = 1, trueFalse = 1, shortAnswer = 1),
+        )
+        assertEquals(listOf("QUOTE_NOT_FOUND", "BAD_OPTIONS"), dropped.map { it.reason })
+        assertEquals(listOf("TRUE_FALSE", "SHORT_ANSWER"), dropped.map { it.kind })
+        assertEquals(listOf("MCQ", "TRUE_FALSE", "SHORT_ANSWER"), questions.map { it.type })
+        assertEquals(listOf(1, 2, 3), questions.map { it.number })
+        val mcq = questions[0]
+        assertEquals("right", mcq.options!![mcq.correctIndex!!])
+        assertEquals(text.substring(mcq.citation.start, mcq.citation.end), mcq.citation.quote)
+        val trueFalse = questions[1]
+        assertEquals(true, trueFalse.correct)
+        assertEquals("Mitochondria produce ATP.", trueFalse.question)
+        val short = questions[2]
+        assertEquals("ATP", short.modelAnswer)
+        assertEquals(listOf("ATP", "energy"), short.rubric)
+        assertEquals(quote, short.citation.quote)
+        assertEquals(text.substring(short.citation.start, short.citation.end), short.citation.quote)
+    }
+
     private fun assemble(page: PageSource, chunks: List<StudyChunk>, drafts: List<StudyDraft>, quizSize: Int) =
         StudyAssembler.assemble(studySetId, listOf(page), chunks, drafts, 1, quizSize + 2, quizSize, true, true)
 

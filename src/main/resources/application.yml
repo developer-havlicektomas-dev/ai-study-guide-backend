@@ -127,6 +127,10 @@ studyguide:
       ASK:
         FREE: { model: gpt-6-luna, effort: low, max-output-tokens: 2048, timeout: 90s }
         PRO: { model: gpt-6.1-terra, effort: low, max-output-tokens: 2048, timeout: 90s }
+      # Streamed explanation. Effort none so the first token is not held for reasoning.
+      EXPLAIN:
+        FREE: { model: gpt-6-luna, effort: "none", max-output-tokens: 1024, timeout: 90s }
+        PRO: { model: gpt-6.1-terra, effort: "none", max-output-tokens: 1024, timeout: 90s }
       EMBED:
         FREE: { model: text-embedding-3-small, timeout: 30s }
         PRO: { model: text-embedding-3-small, timeout: 30s }

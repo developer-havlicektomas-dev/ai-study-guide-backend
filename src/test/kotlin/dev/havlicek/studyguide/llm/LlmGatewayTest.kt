@@ -24,6 +24,7 @@ import org.springframework.ai.chat.observation.ChatModelObservationContext
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions
 import reactor.core.publisher.Flux
+import reactor.core.scheduler.Schedulers
 import java.math.BigDecimal
 import java.net.SocketTimeoutException
 import java.time.Clock
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LlmGatewayTest {
@@ -153,6 +155,62 @@ class LlmGatewayTest {
         assertEquals(2, store.rows.size)
         assertEquals(0, store.rows.last().outputTokens)
         assertEquals(0, store.rows.last().inputTokens)
+    }
+
+    @Test
+    fun `a refused stream throws before the model is subscribed and writes no row`() {
+        var subscribed = false
+        val model = ScriptedChatModel { response(1, 0, 1, 0, "x") }
+        model.streamNext = {
+            subscribed = true
+            Flux.just(response(1, 0, 1, 0, "x"))
+        }
+        val gateway = gateway(model, LlmGuard(store, LlmProperties(enabled = false), Clock.systemUTC()))
+        val disabled = assertFailsWith<ApiException> { gateway.stream(request()) }
+        assertEquals(ErrorCode.LLM_DISABLED, disabled.code)
+        assertEquals(503, disabled.code.status.value())
+        assertFalse(subscribed)
+        assertEquals(0, store.rows.size)
+    }
+
+    @Test
+    fun `a stream does not touch the caller thread's call ticket when completion hops threads`() {
+        val model = ScriptedChatModel { response(4, 1, 2, 0, "hi") }
+        model.streamNext = {
+            Flux.just(response(4, 1, 2, 0, "hi")).subscribeOn(Schedulers.boundedElastic())
+        }
+        val gateway = gateway(model)
+        val mine = CallTicket(user, null, LlmJob.GRADE, Plan.FREE, LlmDefaults.LUNA, "none")
+        CallTicketHolder.set(mine)
+        try {
+            val text = gateway.stream(request()).map { it.result?.output?.text.orEmpty() }.blockLast(Duration.ofSeconds(5))
+            assertEquals("hi", text)
+            assertSame(mine, CallTicketHolder.get())
+        } finally {
+            CallTicketHolder.clear()
+        }
+        assertEquals(1, store.rows.size)
+        assertEquals(4, store.rows.single().inputTokens)
+        assertEquals(2, store.rows.single().outputTokens)
+    }
+
+    @Test
+    fun `cancelling a stream books one row with the usage seen so far`() {
+        val model = ScriptedChatModel { response(1, 0, 1, 0, "x") }
+        model.streamNext = {
+            Flux.create { sink ->
+                sink.onCancel { }
+                sink.next(response(9, 1, 4, 0, "a"))
+            }
+        }
+        val gateway = gateway(model)
+        val disposable = gateway.stream(request()).subscribe()
+        disposable.dispose()
+        assertEquals(1, store.rows.size)
+        assertEquals(9, store.rows.single().inputTokens)
+        assertEquals(1, store.rows.single().cachedTokens)
+        assertEquals(4, store.rows.single().outputTokens)
+        assertEquals(LlmJob.GRADE, store.rows.single().operation)
     }
 
     private fun request(job: LlmJob = LlmJob.GRADE) = LlmRequest(user, Plan.FREE, job, userText = "Reply with the single word pong.")

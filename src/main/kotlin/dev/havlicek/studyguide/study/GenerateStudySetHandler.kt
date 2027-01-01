@@ -58,11 +58,17 @@ class GenerateStudySetHandler(
                 quizSize = existing.options.quizSize,
                 difficulty = existing.options.difficulty,
                 language = existing.language,
+                flashcardCount = existing.options.flashcardCount,
+                testCounts = TestCounts(
+                    existing.options.mcqCount,
+                    existing.options.trueFalseCount,
+                    existing.options.shortAnswerCount,
+                ),
                 progress = StudyProgress(
                     cancelled = { ctx.isCancelled() },
-                    onWindow = { done, total ->
+                    onWindow = { label, done, total ->
                         val percent = (done * 100 / total).coerceIn(1, 99)
-                        ctx.progress(percent, "window $done/$total")
+                        ctx.progress(percent, "$label $done/$total")
                     },
                 ),
             ),

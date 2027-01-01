@@ -23,8 +23,11 @@ extracted text, sha256, size and mime are stored.
 A PDF that already has text does not call the model.
 
 **Phase 6**: study sets. `POST /api/v1/study-sets` enqueues `GENERATE_STUDY_SET`, which writes an explanation
-and a multiple-choice quiz in English or Czech. Every quote is an exact slice of a stored page. FLASHCARDS and
-TEST are rejected until Phase 7.
+and a multiple-choice quiz in English or Czech. Every quote is an exact slice of a stored page.
+
+**Phase 7**: streamed explanations, flashcards and a mixed test. `POST /api/v1/documents/{id}/explain/stream`
+sends SSE deltas from the EXPLAIN profile. FLASHCARDS and TEST are study-set kinds. A client that disconnects
+cancels the model call; the ledger row is still written once.
 
 ## ⚠️ Never commit secrets
 
@@ -152,6 +155,7 @@ sends `safetyIdentifier` = SHA-256 hex of `LLM_SAFETY_IDENTIFIER_SALT + userId`.
 | GENERATE | low | 8192 | 180s | gpt-6-luna | gpt-6.1-terra |
 | GRADE | none | 2048 | 60s | gpt-6-luna | gpt-6.1-terra |
 | ASK | low | 2048 | 90s | gpt-6-luna | gpt-6.1-terra |
+| EXPLAIN | none | 1024 | 90s | gpt-6-luna | gpt-6.1-terra |
 | EMBED | — | — | 30s | text-embedding-3-small | text-embedding-3-small |
 
 Override any single field in config. Embeddings are priced and routed here; the embedding model stays off until Phase 9.
@@ -306,10 +310,14 @@ before the runner retries, and that retry fails with `UPLOAD_EXPIRED`.
 
 ## Study sets (Phase 6)
 
-`POST /api/v1/study-sets` takes `{documentIds, kinds?, quizSize?, difficulty?, language?}`. `documentIds` is 1 to 10
-distinct ids the caller owns. Each document must be `READY` (otherwise 409 `DOCUMENT_NOT_READY`); a missing or
-foreign id is 404. `kinds` defaults to `EXPLANATION` and `QUIZ`. `FLASHCARDS` and `TEST` are 422
-`KIND_NOT_AVAILABLE`. `quizSize` is 1 to 15 (default 5). `difficulty` is `EASY`, `MEDIUM` (default) or `HARD`.
+`POST /api/v1/study-sets` takes `{documentIds, kinds?, quizSize?, flashcardCount?, testSize?, mcqCount?, trueFalseCount?, shortAnswerCount?, difficulty?, language?}`.
+`documentIds` is 1 to 10 distinct ids the caller owns. Each document must be `READY` (otherwise 409
+`DOCUMENT_NOT_READY`); a missing or foreign id is 404. `kinds` is any of `EXPLANATION`, `QUIZ`, `FLASHCARDS`,
+`TEST` (default `EXPLANATION` and `QUIZ`). `quizSize` is 1 to 15 (default 5). `flashcardCount` is 1 to 20
+(default 8) when FLASHCARDS is requested. A TEST is either `testSize` questions (1 to 15, default 6, split
+across MCQ, true/false and short answer, remainder to MCQ then true/false) or per-type counts
+`mcqCount`, `trueFalseCount`, `shortAnswerCount` (each 0 to 10, at least one question, total at most 15).
+Per-type counts win when both are sent. `difficulty` is `EASY`, `MEDIUM` (default) or `HARD`.
 `language` is optional `en` or `cs`. Output language is the request, then `preferredLanguage` on the user (NULL
 until a profile endpoint exists), then the majority language of the notes (`other` and a tie become `en`).
 
@@ -317,14 +325,47 @@ Notes longer than `STUDY_MAX_INPUT_CHARS` (default 60000) are 422 `NOTE_TOO_LONG
 `Idempotency-Key` header as jobs returns the original `{studySetId, jobId}`.
 
 The job calls the GENERATE profile (FREE `gpt-6-luna`, PRO `gpt-6.1-terra`, effort `low`), one call per window of
-about `STUDY_WINDOW_CHARS`, up to `STUDY_WINDOW_CONCURRENCY` at a time. Progress events look like `window 2/3`.
-The model is asked for about 25% extra questions. Options are shuffled with a seed from the study set id and the
-question. A quote that is not an exact slice of a stored page is dropped, and so is a quote that overlaps an
-instruction-shaped line. Quotes stay in the note's language. If no window has study content and an explanation
-was requested, one prose call returns a labeled general-knowledge fallback and no quiz.
+about `STUDY_WINDOW_CHARS`, up to `STUDY_WINDOW_CONCURRENCY` at a time. Progress events look like `window 2/3`,
+`flashcards 1/2` or `test 1/2`. The model is asked for about 25% extra questions, flashcards or test items.
+Quiz and test MCQ options are shuffled with a seed from the study set id and the question. A quote that is not
+an exact slice of a stored page is dropped, and so is a quote that overlaps an instruction-shaped line. Dropped
+items are listed in `validation.dropped`. Quotes stay in the note's language. If no window has study content and
+an explanation was requested, one prose call returns a labeled general-knowledge fallback and no quiz.
+
+A flashcard is `{front, back, citation}` and `citation` is the located quote (`documentId`, `pageNo`, `start`,
+`end`, `quote`), the same shape as a quiz citation. A test question is `{number, type, question, citation, ...}`
+with `type` of `MCQ` (options, correctIndex, explanation), `TRUE_FALSE` (`correct`, explanation) or
+`SHORT_ANSWER` (`modelAnswer`, `rubric`).
 
 `GET /api/v1/study-sets/{id}` is the owner only. `usage` is the sum of this job's `llm_usage` rows.
 `DELETE /api/v1/documents/{id}` also deletes study sets that cite that document.
+
+## Streamed explanation (Phase 7)
+
+`POST /api/v1/documents/{id}/explain/stream` is `text/event-stream`. The document must be `READY` and owned by
+the caller (404 otherwise, 409 `DOCUMENT_NOT_READY`). The body is `{language?}` (`en` or `cs`). Output language
+is resolved the same way as a study set. The note is placed in a fenced data block and is not treated as
+instructions. The call uses the EXPLAIN profile (effort `none`, so the first token is not held for reasoning)
+and writes one `llm_usage` row with operation `EXPLAIN`.
+
+The kill switch and the spend caps are normal HTTP errors and the stream does not start. After it starts,
+events are `delta` (`{"text":"..."}`), then `done`:
+
+```json
+{"model":"gpt-6-luna","inputTokens":120,"outputTokens":80,"costUsd":0.000052,"latencyMs":900,"ttftMs":400}
+```
+
+A failure after the stream has started is an `error` event with `code`, `status`, `title`, `detail` and `type`.
+If the client disconnects, the emitter times out, or a send throws, the model call is cancelled. The ledger row
+is still written once, with whatever usage was already known (a failed stream is stored as zeros). Time to
+first token is logged as `ttftMs` next to the document id and the model. The note, the prompt and the output
+are not logged.
+
+```bash
+curl -N -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
+  -d '{"language":"en"}' \
+  "localhost:8080/api/v1/documents/$DOCUMENT_ID/explain/stream"
+```
 
 ```bash
 curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
@@ -335,7 +376,7 @@ curl -s -X POST -H "X-API-Key: $API_KEY" -H 'Content-Type: application/json' \
 curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID"
 ```
 
-## API (Phase 1, 2, 3, 4, 5 and 6)
+## API (Phase 1, 2, 3, 4, 5, 6 and 7)
 
 | Method & path | Auth | |
 |---|---|---|
@@ -352,8 +393,9 @@ curl -s -H "X-API-Key: $API_KEY" "localhost:8080/api/v1/study-sets/$STUDY_SET_ID
 | `GET /api/v1/documents` | `X-API-Key` | own documents only, no page text |
 | `GET /api/v1/documents/{id}` | `X-API-Key` | status, sha256, size, mime, and page texts. Another user is 404 |
 | `DELETE /api/v1/documents/{id}` | `X-API-Key` | 204. Soft-deletes the document, its pages, and study sets that cite it. Another user is 404 |
-| `POST /api/v1/study-sets` | `X-API-Key` | JSON body above. 202 `{studySetId, jobId}`. Optional `Idempotency-Key` |
-| `GET /api/v1/study-sets/{id}` | `X-API-Key` | explanation, quiz, citations (`pageNo`, offsets, verbatim quote). Another user is 404 |
+| `POST /api/v1/documents/{id}/explain/stream` | `X-API-Key` | SSE. `delta` text, then `done` usage (`ttftMs`). 404 / 409 before the stream. Kill switch is 503 `LLM_DISABLED` |
+| `POST /api/v1/study-sets` | `X-API-Key` | JSON body above. 202 `{studySetId, jobId}`. Optional `Idempotency-Key`. Kinds include FLASHCARDS and TEST |
+| `GET /api/v1/study-sets/{id}` | `X-API-Key` | explanation, quiz, flashcards, test, citations (`pageNo`, offsets, verbatim quote). Another user is 404 |
 
 Errors are RFC 9457 `application/problem+json` with a stable `code` member, e.g.
 

@@ -26,14 +26,22 @@ class FakeStudyChatModel : ChatModel {
 
     @Volatile var handler: (Seen) -> String = { """{"sufficient":false,"insufficientReason":"unset","title":"","overview":"","keyConcepts":[],"quiz":[]}""" }
 
+    /** When set, [stream] emits these text chunks instead of failing. The last chunk carries token usage. */
+    @Volatile var streamHandler: ((Seen) -> List<String>)? = null
+
+    var streamCalls: Int = 0
+        private set
+
     fun reset() {
         synchronized(lock) {
             seen.clear()
             inFlight = 0
             maxInFlight = 0
+            streamCalls = 0
         }
         delayMillis = 0
         handler = { """{"sufficient":false,"insufficientReason":"unset","title":"","overview":"","keyConcepts":[],"quiz":[]}""" }
+        streamHandler = null
     }
 
     fun calls(): List<Seen> = synchronized(lock) { seen.toList() }
@@ -57,7 +65,26 @@ class FakeStudyChatModel : ChatModel {
         }
     }
 
-    override fun stream(prompt: Prompt): Flux<ChatResponse> = Flux.error(UnsupportedOperationException("study tests do not stream"))
+    override fun stream(prompt: Prompt): Flux<ChatResponse> {
+        synchronized(lock) { streamCalls++ }
+        val handler = streamHandler ?: return Flux.error(UnsupportedOperationException("study tests do not stream"))
+        return Flux.defer {
+            val seenPrompt = Seen(
+                user = prompt.instructions.filterIsInstance<UserMessage>().joinToString("\n") { it.text.orEmpty() },
+                system = prompt.instructions.filterIsInstance<SystemMessage>().joinToString("\n") { it.text.orEmpty() },
+            )
+            val parts = handler(seenPrompt)
+            synchronized(lock) { seen += seenPrompt }
+            if (parts.isEmpty()) {
+                Flux.just(response(12, 1, 4, 0, ""))
+            } else {
+                Flux.fromIterable(parts.mapIndexed { index, text ->
+                    val last = index == parts.lastIndex
+                    response(if (last) 12 else 0, if (last) 1 else 0, if (last) 4 else 0, 0, text)
+                })
+            }
+        }
+    }
 }
 
 @TestConfiguration

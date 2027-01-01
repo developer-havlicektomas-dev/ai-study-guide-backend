@@ -9,6 +9,12 @@ object StudyPrompts {
     private val generate = read("prompts/study/generate.st")
     private val fallback = read("prompts/study/fallback.st")
     private val fallbackSystem = read("prompts/study/fallback-system.st")
+    private val explainSystem = read("prompts/study/explain-system.st")
+    private val explain = read("prompts/study/explain.st")
+    private val flashcardsSystem = read("prompts/study/flashcards-system.st")
+    private val flashcards = read("prompts/study/flashcards.st")
+    private val testSystem = read("prompts/study/test-system.st")
+    private val test = read("prompts/study/test.st")
 
     fun system(outputLanguage: String): String = render(system, mapOf("outputLanguage" to outputLanguage))
 
@@ -42,6 +48,59 @@ object StudyPrompts {
     )
 
     fun fallbackSystem(): String = fallbackSystem
+
+    fun explainSystem(outputLanguage: String): String = render(explainSystem, mapOf("outputLanguage" to outputLanguage))
+
+    fun explain(title: String, outputLanguage: String, note: String): String = render(
+        explain,
+        mapOf("title" to title, "outputLanguage" to outputLanguage, "note" to note),
+    )
+
+    fun flashcardsSystem(outputLanguage: String): String = render(flashcardsSystem, mapOf("outputLanguage" to outputLanguage))
+
+    fun flashcards(
+        title: String,
+        outputLanguage: String,
+        part: String,
+        difficulty: String,
+        count: Int,
+        chunks: String,
+    ): String = render(
+        flashcards,
+        mapOf(
+            "title" to title,
+            "outputLanguage" to outputLanguage,
+            "part" to part,
+            "difficulty" to difficulty,
+            "count" to count,
+            "chunks" to chunks,
+        ),
+    )
+
+    fun testSystem(outputLanguage: String): String = render(testSystem, mapOf("outputLanguage" to outputLanguage))
+
+    fun test(
+        title: String,
+        outputLanguage: String,
+        part: String,
+        difficulty: String,
+        mcqCount: Int,
+        trueFalseCount: Int,
+        shortAnswerCount: Int,
+        chunks: String,
+    ): String = render(
+        test,
+        mapOf(
+            "title" to title,
+            "outputLanguage" to outputLanguage,
+            "part" to part,
+            "difficulty" to difficulty,
+            "mcqCount" to mcqCount,
+            "trueFalseCount" to trueFalseCount,
+            "shortAnswerCount" to shortAnswerCount,
+            "chunks" to chunks,
+        ),
+    )
 
     fun tasks(wantExplanation: Boolean, quizCount: Int, difficulty: String, partOfMany: Boolean): String {
         val lines = mutableListOf<String>()
