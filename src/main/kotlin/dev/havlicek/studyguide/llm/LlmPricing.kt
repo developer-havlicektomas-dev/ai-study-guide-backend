@@ -6,7 +6,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
 
-/** Who is paying. Every user is FREE until entitlements land in Phase 11. */
+/** Who is paying. [dev.havlicek.studyguide.llm.PlanResolver] reads `entitlement`; no active PRO row is FREE. */
 enum class Plan { FREE, PRO }
 
 /** What the model is being asked to do. The routing table is job × plan. */
@@ -77,8 +77,8 @@ data class ProfileOverride(
 data class LlmCaps(
     /** All users together, UTC day. Default matches the learning project's global cap; override with the env var. */
     val globalDailyUsd: BigDecimal = BigDecimal("5"),
-    val freeMonthlyUsd: BigDecimal = BigDecimal("0.30"),
-    val proMonthlyUsd: BigDecimal = BigDecimal("5"),
+    val freeMonthlyUsd: BigDecimal = BigDecimal("0.50"),
+    val proMonthlyUsd: BigDecimal = BigDecimal("15"),
     /** What `devSpend` prints as the ceiling. The guard refuses earlier, at [devRefuseAtUsd]. */
     val devBudgetUsd: BigDecimal = BigDecimal("10"),
     val devRefuseAtUsd: BigDecimal = BigDecimal("8"),
@@ -95,7 +95,7 @@ data class LlmProperties(
     /** Kill switch. false → every gateway call is 503 LLM_DISABLED, before any cap is consulted. */
     val enabled: Boolean = true,
     val environment: LlmEnvironment = LlmEnvironment.DEV,
-    /** Prepended to the user id before SHA-256. Empty is allowed; the hash is still not the raw id. */
+    /** HMAC-SHA256 key for `safety_identifier`. From `SAFETY_ID_SALT`, with `LLM_SAFETY_IDENTIFIER_SALT` as a fallback. Empty is allowed; the result is still not the raw id. */
     val safetyIdentifierSalt: String = "",
     /** Prompts with more input tokens than this are multiplied by [longContextPriceFactor]. */
     val longContextInputLimit: Long = LlmDefaults.LONG_CONTEXT_TOKENS,
@@ -113,15 +113,22 @@ data class LlmProperties(
 class ModelProfiles(private val props: LlmProperties) {
     fun resolve(job: LlmJob, plan: Plan): ModelProfile {
         val base = LlmDefaults.profile(job, plan)
-        val override = props.profiles[job]?.get(plan) ?: return base
-        val effort = if (job == LlmJob.EMBED) null else override.effort ?: base.effort
-        val maxOutput = if (job == LlmJob.EMBED) null else override.maxOutputTokens ?: base.maxOutputTokens
-        return ModelProfile(
-            model = override.model ?: base.model,
-            effort = effort,
-            maxOutputTokens = maxOutput,
-            timeout = override.timeout ?: base.timeout,
-        )
+        val override = props.profiles[job]?.get(plan)
+        val profile = if (override == null) {
+            base
+        } else {
+            val effort = if (job == LlmJob.EMBED) null else override.effort ?: base.effort
+            val maxOutput = if (job == LlmJob.EMBED) null else override.maxOutputTokens ?: base.maxOutputTokens
+            ModelProfile(
+                model = override.model ?: base.model,
+                effort = effort,
+                maxOutputTokens = maxOutput,
+                timeout = override.timeout ?: base.timeout,
+            )
+        }
+        val pin = EvalModelPin.current()
+        if (pin == null || job == LlmJob.EMBED) return profile
+        return profile.copy(model = pin)
     }
 }
 

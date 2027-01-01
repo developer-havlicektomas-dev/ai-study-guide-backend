@@ -26,12 +26,16 @@ class UploadTempSweeper(
     private var thread: Thread? = null
 
     override fun start() {
+        if (!props.sweeperEnabled) {
+            log.info("Upload temp sweeper disabled")
+            return
+        }
         if (!running.compareAndSet(false, true)) return
         try {
             storage.ensureBase()
             sweep()
         } catch (e: Exception) {
-            log.error("upload temp startup sweep failed", e)
+            log.error("upload temp startup sweep failed ({})", e.javaClass.simpleName)
         }
         val worker = Thread.ofVirtual().name("upload-temp-sweeper").unstarted { loop() }
         thread = worker
@@ -60,7 +64,7 @@ class UploadTempSweeper(
             try {
                 sweep()
             } catch (e: Exception) {
-                log.error("upload temp sweep failed", e)
+                log.error("upload temp sweep failed ({})", e.javaClass.simpleName)
             }
         }
     }

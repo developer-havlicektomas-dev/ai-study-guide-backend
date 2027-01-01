@@ -5,9 +5,9 @@ import com.openai.models.responses.ResponseUsage
 import dev.havlicek.studyguide.api.ApiException
 import dev.havlicek.studyguide.api.ErrorCode
 import dev.havlicek.studyguide.api.UpstreamErrors
-import dev.havlicek.studyguide.auth.ApiKeyHasher
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import dev.havlicek.studyguide.usage.NewLlmUsage
+import dev.havlicek.studyguide.privacy.OpsMetrics
 import org.slf4j.LoggerFactory
 import org.springframework.ai.chat.client.AdvisorParams
 import org.springframework.ai.chat.client.ChatClient
@@ -23,8 +23,11 @@ import org.springframework.stereotype.Component
 import reactor.core.publisher.Flux
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
+import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /** What one gateway call is allowed to know about the caller. The text never leaves this object into a log or an error. */
 data class LlmRequest(
@@ -41,6 +44,29 @@ data class TokenUsage(
     val cachedTokens: Int = 0,
     val outputTokens: Int = 0,
     val reasoningTokens: Int = 0,
+)
+
+/**
+ * Texts to embed. [toString] omits them: a question and a note chunk are both private.
+ * [jobId] is the EMBED_DOCUMENT job when the call comes from the worker, and null for a question.
+ */
+data class EmbedRequest(
+    val userId: UUID,
+    val plan: Plan,
+    val texts: List<String>,
+    val jobId: UUID? = null,
+) {
+    override fun toString(): String =
+        "EmbedRequest(userId=$userId, plan=$plan, jobId=$jobId, count=${texts.size}, chars=${texts.sumOf { it.length }})"
+}
+
+data class EmbedResult(
+    val vectors: List<FloatArray>,
+    val model: String,
+    val usage: TokenUsage,
+    val costUsd: BigDecimal,
+    val latencyMs: Int,
+    val plan: Plan,
 )
 
 data class LlmResult(
@@ -99,8 +125,17 @@ internal object CallTicketHolder {
     fun clear() = local.remove()
 }
 
-/** SHA-256 hex of `salt + userId`. The salt comes from the environment; an empty salt still hides the raw id. */
-internal fun safetyIdentifier(userId: UUID, salt: String): String = ApiKeyHasher.sha256Hex(salt + userId.toString())
+/**
+ * HMAC-SHA256 hex of the user id, keyed with [salt] (`SAFETY_ID_SALT`).
+ * The raw id and the email are never sent. An empty salt still uses a key, so the result is not the id.
+ */
+internal fun safetyIdentifier(userId: UUID, salt: String): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    val raw = salt.toByteArray(Charsets.UTF_8)
+    val key = if (raw.isEmpty()) byteArrayOf(0) else raw
+    mac.init(SecretKeySpec(key, "HmacSHA256"))
+    return HexFormat.of().formatHex(mac.doFinal(userId.toString().toByteArray(Charsets.UTF_8)))
+}
 
 internal fun Usage?.toTokens(): TokenUsage {
     this ?: return TokenUsage()
@@ -125,6 +160,7 @@ class LlmUsageRecorder(
     private val store: LlmUsageStore,
     private val costs: CostCalculator,
     private val props: LlmProperties,
+    private val metrics: OpsMetrics? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -134,6 +170,16 @@ class LlmUsageRecorder(
         val cost = costs.costUsd(ticket.model, usage.inputTokens, usage.cachedTokens, usage.outputTokens)
         ticket.costUsd = cost
         val latency = ticket.elapsed()
+        runCatching {
+            metrics?.recordLlm(
+                ticket.operation.name,
+                ticket.model,
+                ticket.plan.name,
+                usage.inputTokens,
+                usage.outputTokens,
+                cost,
+            )
+        }
         runCatching {
             store.record(
                 NewLlmUsage(
@@ -153,7 +199,9 @@ class LlmUsageRecorder(
                 )
             )
         }.onFailure { log.warn("Could not record LLM usage for user {} ({})", ticket.userId, it.javaClass.name) }
-        if (costs.priceOf(ticket.model) == null) log.warn("No price for model {}; recorded a zero cost", ticket.model)
+        if (ticket.model != HashEmbeddingClient.MODEL && costs.priceOf(ticket.model) == null) {
+            log.warn("No price for model {}; recorded a zero cost", ticket.model)
+        }
         log.info(
             "LLM call job={} plan={} model={} effort={} inputTokens={} cachedTokens={} outputTokens={} reasoningTokens={} costUsd={} latencyMs={}",
             ticket.operation, ticket.plan, ticket.model, ticket.effort,
@@ -163,7 +211,7 @@ class LlmUsageRecorder(
 }
 
 /**
- * The only entry point for chat, structured and streaming model calls.
+ * The only entry point for chat, structured, streaming and embedding model calls.
  *
  * Spring AI's chat model is the call path (`store: false` is sent by [org.springframework.ai.openai.responses.OpenAiResponsesChatModel]
  * itself and is not configurable). This class picks the profile, checks [LlmGuard], sets `safetyIdentifier`, and
@@ -178,6 +226,7 @@ class LlmGateway(
     private val recorder: LlmUsageRecorder,
     private val props: LlmProperties,
     private val ocr: OcrTransport,
+    private val embeddings: EmbeddingClient,
     private val json: JsonMapper,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -267,6 +316,46 @@ class LlmGateway(
             throw mapUpstream(e)
         } finally {
             CallTicketHolder.clear()
+        }
+    }
+
+    /**
+     * One embeddings call for [EmbedRequest.texts]. The profile is the EMBED row (text-embedding-3-small,
+     * no reasoning effort). The kill switch and the spend caps run before the client is called. The ledger
+     * row is operation EMBED, including when the call fails (tokens 0). A [HashEmbeddingClient] makes no
+     * provider call, so the row is model `hash` with 0 tokens and $0. The texts are not logged.
+     */
+    fun embed(request: EmbedRequest): EmbedResult {
+        require(request.texts.isNotEmpty()) { "texts are required" }
+        require(request.texts.all { it.isNotBlank() }) { "embedding text is blank" }
+        guard.check(request.userId, request.plan)
+        val profile = profiles.resolve(LlmJob.EMBED, request.plan)
+        val local = embeddings is HashEmbeddingClient
+        val model = if (local) HashEmbeddingClient.MODEL else profile.model
+        val ticket = CallTicket(request.userId, request.jobId, LlmJob.EMBED, request.plan, model, null)
+        try {
+            val batch = embeddings.embed(
+                request.texts,
+                profile.model,
+                profile.timeout,
+                safetyIdentifier(request.userId, props.safetyIdentifierSalt),
+            )
+            ticket.usage = if (local) TokenUsage() else TokenUsage(inputTokens = batch.inputTokens.coerceAtLeast(0))
+            recorder.recordOnce(ticket)
+            if (batch.vectors.size != request.texts.size || batch.vectors.any { it.size != EMBEDDING_DIMENSIONS }) {
+                throw ApiException(ErrorCode.LLM_BAD_RESPONSE, "The AI provider returned an unexpected embedding")
+            }
+            return EmbedResult(
+                vectors = batch.vectors,
+                model = model,
+                usage = ticket.usage,
+                costUsd = ticket.costUsd,
+                latencyMs = ticket.elapsed(),
+                plan = request.plan,
+            )
+        } catch (e: Exception) {
+            recorder.recordOnce(ticket)
+            throw mapUpstream(e)
         }
     }
 
