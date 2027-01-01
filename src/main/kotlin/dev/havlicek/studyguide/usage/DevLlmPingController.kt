@@ -5,7 +5,8 @@ import dev.havlicek.studyguide.llm.LlmJob
 import dev.havlicek.studyguide.llm.LlmRequest
 import dev.havlicek.studyguide.llm.LlmGateway
 import dev.havlicek.studyguide.llm.Plan
-import dev.havlicek.studyguide.llm.PlanResolver
+import dev.havlicek.studyguide.plans.PlanGuard
+import dev.havlicek.studyguide.plans.QuotaCounter
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.web.bind.annotation.PostMapping
@@ -38,21 +39,33 @@ data class PingResponse(
 @ConditionalOnProperty(prefix = "studyguide.dev", name = ["llm-ping-enabled"], havingValue = "true")
 class DevLlmPingController(
     private val gateway: LlmGateway,
-    private val plans: PlanResolver,
+    private val planGuard: PlanGuard,
 ) {
     @PostMapping("/ping")
     fun ping(caller: CurrentCaller, request: HttpServletRequest, @RequestBody(required = false) body: PingRequest?): PingResponse {
         val job = body?.job ?: LlmJob.GRADE
-        val plan = plans.resolve(request, body?.plan)
-        val result = gateway.complete(
-            LlmRequest(
-                userId = caller.userId,
-                plan = plan,
-                job = job,
-                systemText = "You reply with exactly one word and nothing else.",
-                userText = PING_PROMPT,
+        val plan = planGuard.resolve(caller.userId, request, body?.plan)
+        val counter = quotaCounter(job)
+        val ticket = if (counter == null) {
+            planGuard.ensureSpend(caller.userId, request, plan)
+            null
+        } else {
+            planGuard.open(caller.userId, request, plan, emptySet(), counter, 1)
+        }
+        val result = try {
+            gateway.complete(
+                LlmRequest(
+                    userId = caller.userId,
+                    plan = plan,
+                    job = job,
+                    systemText = "You reply with exactly one word and nothing else.",
+                    userText = PING_PROMPT,
+                )
             )
-        )
+        } catch (e: Exception) {
+            ticket?.release()
+            throw e
+        }
         return PingResponse(
             job = job,
             plan = plan,
@@ -65,6 +78,14 @@ class DevLlmPingController(
             costUsd = result.costUsd,
             latencyMs = result.latencyMs,
         )
+    }
+
+    /** OCR and embeddings are metered by pages or by the ask that triggered them, not by this ping. */
+    private fun quotaCounter(job: LlmJob): QuotaCounter? = when (job) {
+        LlmJob.ASK -> QuotaCounter.ASK
+        LlmJob.GRADE -> QuotaCounter.GRADE
+        LlmJob.GENERATE, LlmJob.EXPLAIN -> QuotaCounter.GENERATION
+        LlmJob.OCR, LlmJob.EMBED -> null
     }
 
     companion object {

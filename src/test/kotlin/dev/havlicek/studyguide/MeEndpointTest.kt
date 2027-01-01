@@ -76,6 +76,12 @@ class MeEndpointTest(
             jsonPath("$.email") { value("student@example.com") }
             jsonPath("$.preferredLanguage") { value(nullValue()) }
             jsonPath("$.authenticatedVia") { value("API_KEY") }
+            jsonPath("$.devUser") { value(true) }
+            jsonPath("$.consent.satisfied") { value(true) }
+            jsonPath("$.consent.devExempt") { value(true) }
+            jsonPath("$.consent.ageConfirmed15Plus") { value(false) }
+            jsonPath("$.consent.requiredTermsVersion") { value("2026-12-01") }
+            jsonPath("$.consent.requiredPrivacyVersion") { value("2026-12-01") }
         }
     }
 

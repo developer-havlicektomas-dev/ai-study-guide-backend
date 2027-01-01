@@ -1,0 +1,22 @@
+{
+  "api_version": "1.0",
+  "event": {
+    "aliases": ["{{APP_USER_ID}}"],
+    "app_id": "app0123456789",
+    "app_user_id": "{{APP_USER_ID}}",
+    "entitlement_ids": ["pro"],
+    "environment": "{{ENVIRONMENT}}",
+    "event_timestamp_ms": 1594000000000,
+    "expiration_at_ms": 1596400000000,
+    "grace_period_expiration_at_ms": 1595000000000,
+    "id": "{{EVENT_ID}}",
+    "original_app_user_id": "{{APP_USER_ID}}",
+    "original_transaction_id": "1530648507000",
+    "period_type": "NORMAL",
+    "product_id": "pro_monthly",
+    "purchased_at_ms": 1593800000000,
+    "store": "APP_STORE",
+    "transaction_id": "170000869511118",
+    "type": "BILLING_ISSUE"
+  }
+}
