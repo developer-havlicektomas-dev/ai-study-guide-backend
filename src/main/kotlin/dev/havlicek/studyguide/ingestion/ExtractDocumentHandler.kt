@@ -24,8 +24,8 @@ import java.util.UUID
 
 /**
  * EXTRACT_DOCUMENT. A PDF page that already has text is stored as TEXT_LAYER and does not call the
- * model. Images, and PDF pages with no text layer, are OCR'd. The transcription is stored and is
- * never sent back to the model as instructions.
+ * model. Images, and PDF pages with no text layer, are OCR'd. The transcription is stored as data
+ * and is not logged. Study generation may quote it later only inside a fenced data block.
  *
  * The original is deleted by [OriginalDeletionHook] once the job is terminal. An OCR failure also
  * deletes the temp file before the runner retries, so that retry fails with [UPLOAD_EXPIRED]

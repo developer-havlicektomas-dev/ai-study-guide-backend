@@ -1,11 +1,13 @@
 package dev.havlicek.studyguide.llm
 
 import com.openai.core.http.Headers
+import com.openai.errors.BadRequestException
 import com.openai.errors.InternalServerException
 import com.openai.errors.OpenAIIoException
 import com.openai.models.responses.ResponseUsage
 import dev.havlicek.studyguide.api.ApiException
 import dev.havlicek.studyguide.api.ErrorCode
+import dev.havlicek.studyguide.usage.JobUsage
 import dev.havlicek.studyguide.usage.LlmUsageStore
 import dev.havlicek.studyguide.usage.NewLlmUsage
 import dev.havlicek.studyguide.usage.UsageSummary
@@ -112,6 +114,12 @@ class LlmGatewayTest {
         assertEquals(503, unavailable.code.status.value())
         assertEquals(3, store.rows.size)
         assertTrue(store.rows.all { it.userId == user })
+
+        model.next = { throw BadRequestException.builder().headers(Headers.builder().build()).build() }
+        val rejected = assertFailsWith<ApiException> { gateway.complete(request()) }
+        assertEquals(ErrorCode.LLM_BAD_RESPONSE, rejected.code)
+        assertTrue(generateSequence(rejected as Throwable) { it.cause }.any { it is BadRequestException })
+        assertEquals(4, store.rows.size)
     }
 
     @Test
@@ -169,6 +177,16 @@ internal class RecordingStore : LlmUsageStore {
     override fun devEvalCostUsd() = rows.filter { it.environment == LlmEnvironment.DEV || it.environment == LlmEnvironment.EVAL }
         .fold(BigDecimal.ZERO) { acc, row -> acc + row.costUsd }
     override fun summary(userId: UUID, from: Instant, to: Instant) = UsageSummary()
+    override fun forJob(jobId: UUID): JobUsage {
+        val matched = rows.filter { it.jobId == jobId }
+        return JobUsage(
+            calls = matched.size,
+            inputTokens = matched.sumOf { it.inputTokens.toLong() },
+            outputTokens = matched.sumOf { it.outputTokens.toLong() },
+            costUsd = matched.fold(BigDecimal.ZERO.setScale(6)) { acc, row -> acc + row.costUsd },
+            latencyMs = matched.sumOf { it.latencyMs.toLong() },
+        )
+    }
 }
 
 class ScriptedChatModel(var next: (Prompt) -> ChatResponse) : ChatModel {

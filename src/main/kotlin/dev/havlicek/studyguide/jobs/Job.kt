@@ -7,7 +7,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.math.min
 
-/** What the worker will run. EXTRACT_DOCUMENT is Phase 4; DEV_DUMMY stays for the queue tests. */
+/** What the worker will run. EXTRACT_DOCUMENT is Phase 4, GENERATE_STUDY_SET is Phase 6; DEV_DUMMY stays for the queue tests. */
 enum class JobType {
     EXTRACT_DOCUMENT,
     EMBED_DOCUMENT,

@@ -36,11 +36,20 @@ class StudyGuideApplicationTests(
         val tables = jdbc.sql(
             """
             SELECT table_name FROM information_schema.tables
-            WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage', 'job', 'job_event')
+            WHERE table_schema = 'public' AND table_name IN ('app_user', 'api_key', 'llm_usage', 'job', 'job_event', 'study_set')
             ORDER BY 1
             """.trimIndent()
         ).query(String::class.java).list()
-        assertEquals(listOf("api_key", "app_user", "job", "job_event", "llm_usage"), tables)
+        assertEquals(listOf("api_key", "app_user", "job", "job_event", "llm_usage", "study_set"), tables)
+        val preferred = jdbc.sql(
+            """
+            SELECT is_nullable, column_default
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'app_user' AND column_name = 'preferred_language'
+            """.trimIndent()
+        ).query { rs, _ -> rs.getString("is_nullable") to rs.getString("column_default") }.single()
+        assertEquals("YES", preferred.first)
+        assertEquals(null, preferred.second)
         assertEquals(1, jdbc.sql("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").query(Int::class.java).single())
     }
 

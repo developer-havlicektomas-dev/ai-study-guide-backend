@@ -131,6 +131,7 @@ class DocumentStore(
         ).param("id", id).param("userId", userId).param("now", clock.instant().toOffset()).update()
         if (updated != 1) return false
         deletePages(id)
+        deleteStudySets(userId, id)
         return true
     }
 
@@ -167,6 +168,17 @@ class DocumentStore(
 
     private fun deletePages(documentId: UUID) {
         jdbc.sql("DELETE FROM document_page WHERE document_id = :id").param("id", documentId).update()
+    }
+
+    /** A study set cites whole documents. Removing one of them removes the set. */
+    private fun deleteStudySets(userId: UUID, documentId: UUID) {
+        jdbc.sql(
+            """
+            DELETE FROM study_set
+            WHERE user_id = :userId
+              AND document_ids @> ARRAY[CAST(:documentId AS uuid)]
+            """.trimIndent()
+        ).param("userId", userId).param("documentId", documentId.toString()).update()
     }
 
     private fun errorJson(code: String, message: String): String {
